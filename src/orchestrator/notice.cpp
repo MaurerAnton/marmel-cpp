@@ -738,8 +738,6 @@ std::string format_notices_for_worker(const std::vector<SteerNotice>& notices) {
     return out;
 }
 
-namespace marmel::orchestrator::notice {
-
 void reclaim_worker_inbox(std::string_view worker_key) {
     auto& st = storage();
     std::lock_guard<std::mutex> lock(st.mu);
@@ -758,8 +756,6 @@ void reclaim_worker_inbox(std::string_view worker_key) {
         }
     }
 }
-
-} // namespace marmel::orchestrator::notice
 
 // ---------------------------------------------------------------------------
 // Reply recording & queries

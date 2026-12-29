@@ -31,10 +31,6 @@
 
 namespace marmel::orchestrator {
 
-namespace notice {
-void reclaim_worker_inbox(std::string_view worker_key);
-} // namespace notice
-
 namespace {
 
 constexpr std::size_t MAX_RECENT_COMPLETED = 10;

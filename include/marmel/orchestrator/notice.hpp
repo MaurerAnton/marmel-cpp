@@ -107,6 +107,9 @@ std::vector<SteerNotice> drain_notices_for_worker(std::string_view worker_tag);
 /// Format drained notices for injection into a specialist prompt (includes `ID: <notice-id>`).
 std::string format_notices_for_worker(const std::vector<SteerNotice>& notices);
 
+/// Reclaim empty worker notice inboxes matching `worker_key` on worker completion/retirement.
+void reclaim_worker_inbox(std::string_view worker_key);
+
 /// Validate and record a worker's reply via `reply_to_arbitrator`.
 struct RecordReplyOutcome {
     std::optional<SteerNoticeReply> reply;
