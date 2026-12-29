@@ -3,6 +3,7 @@
 // Rust origin: src/mcp/http.rs.
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -25,15 +26,19 @@ bool is_retryable_status(long status_code) noexcept;
 
 class HttpSseConnection : public JsonRpcTransport {
 public:
-    static std::unique_ptr<HttpSseConnection> connect(std::string_view server_name,
-                                                      const McpServerConfig& cfg,
-                                                      std::string* err_out = nullptr);
+    static std::unique_ptr<HttpSseConnection> connect(
+        std::string_view server_name,
+        const McpServerConfig& cfg,
+        std::string* err_out = nullptr,
+        std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
-    static std::unique_ptr<HttpSseConnection> establish(std::string_view server_name,
-                                                        std::string_view endpoint,
-                                                        std::chrono::milliseconds request_timeout,
-                                                        std::string* err_out = nullptr,
-                                                        std::uint64_t retry_base_ms = 1000);
+    static std::unique_ptr<HttpSseConnection> establish(
+        std::string_view server_name,
+        std::string_view endpoint,
+        std::chrono::milliseconds request_timeout,
+        std::string* err_out = nullptr,
+        std::uint64_t retry_base_ms = 1000,
+        std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
     const std::string& server_name() const override { return server_name_; }
     RequestIds& request_ids() override { return request_ids_; }
@@ -54,10 +59,12 @@ private:
     HttpSseConnection(std::string server_name,
                       std::string endpoint,
                       std::chrono::milliseconds request_timeout,
-                      std::uint64_t retry_base_ms);
+                      std::uint64_t retry_base_ms,
+                      std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
     std::optional<Json> post_once(const JsonRpcRequest& request, McpError* err_out);
     bool send_notification_once(const JsonRpcNotification& notification, McpError* err_out);
+    bool is_cancelled() const noexcept;
 
     std::string server_name_;
     std::string endpoint_;
@@ -66,6 +73,7 @@ private:
     std::chrono::milliseconds request_timeout_;
     std::uint64_t retry_base_ms_;
     std::optional<std::string> instructions_;
+    std::shared_ptr<std::atomic<bool>> cancel_flag_;
 };
 
 } // namespace marmel::mcp

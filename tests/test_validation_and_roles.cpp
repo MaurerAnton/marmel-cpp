@@ -11,6 +11,7 @@
 #include "common/test_scratch.hpp"
 
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -407,6 +408,82 @@ MARMEL_TEST(marker_gated_checkoff_schema_charge_and_rebirth_system_role) {
     ASSERT_EQ(ctx.messages()[1].role, types::MsgRole::User);
     ASSERT_EQ(ctx.messages()[1].content.value_or(""), "Build feature");
     ASSERT_EQ(ctx.consecutive_rebirths(), 1U);
+}
+
+MARMEL_TEST(prompt_builder_llm_live_synthesis_context_snippets_and_fallback) {
+    struct LiveEnvGuard {
+        std::optional<std::string> prev;
+        LiveEnvGuard() {
+            if (const char* p = std::getenv("MARMEL_LIVE_TEST")) prev = std::string(p);
+            ::setenv("MARMEL_LIVE_TEST", "1", 1);
+        }
+        ~LiveEnvGuard() {
+            if (prev.has_value()) ::setenv("MARMEL_LIVE_TEST", prev->c_str(), 1);
+            else ::unsetenv("MARMEL_LIVE_TEST");
+        }
+    } env_guard;
+
+    std::atomic<int> call_num{0};
+    std::string captured_req_body;
+    MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
+        const int n = ++call_num;
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        if (n == 1) {
+            captured_req_body = req.body;
+            const std::string json_reply =
+                "```json\n"
+                "{\n"
+                "  \"system_prompt\": \"You are a specialized parser coder.\",\n"
+                "  \"validation_brief\": \"Verify parser edge cases and zero warnings.\",\n"
+                "  \"reasoning\": \"Selected strict read/write/run allowlist for parser task.\",\n"
+                "  \"tools\": [\"read_file\", \"write_file\", \"run_command\"]\n"
+                "}\n"
+                "```";
+            r.stream_chunks = {make_sse_chat_response(json_reply, "", "stop")};
+        } else {
+            // Malformed non-JSON reply forces deterministic offline fallback
+            r.stream_chunks = {make_sse_chat_response("Sorry, not valid JSON at all!", "", "stop")};
+        }
+        return r;
+    });
+
+    config::Config cfg;
+    cfg.backend_url = srv.v1_url();
+    cfg.model = "architect-model";
+    Catalog catalog = Catalog::from_config(cfg);
+
+    // 1. Valid LLM JSON blueprint preserves system_prompt, validation_brief, reasoning, tools,
+    //    and forwards context_snippets in the request payload!
+    auto bp = PromptBuilder::build_blueprint_llm(
+        Agent::Coder,
+        "Implement RFC parser",
+        std::string_view("t-parser"),
+        plan_parse::ValidationDirective::Validate,
+        catalog,
+        cfg,
+        nullptr,
+        {"Snippet A: parser lives in src/parser.cpp"});
+    ASSERT_CONTAINS(captured_req_body, "Snippet A: parser lives in src/parser.cpp");
+    ASSERT_CONTAINS(bp.system_prompt, "specialized parser coder");
+    ASSERT_TRUE(bp.validation_brief.has_value());
+    ASSERT_CONTAINS(*bp.validation_brief, "parser edge cases");
+    ASSERT_TRUE(bp.reasoning.has_value());
+    ASSERT_CONTAINS(*bp.reasoning, "strict read/write/run allowlist");
+    ASSERT_TRUE(bp.tools.has_value());
+    ASSERT_EQ(bp.tools->size(), 3U);
+
+    // 2. Malformed LLM output gracefully falls back to valid offline blueprint
+    auto fallback = PromptBuilder::build_blueprint_llm(
+        Agent::Researcher,
+        "Survey codebase modules",
+        std::string_view("t-survey"),
+        plan_parse::ValidationDirective::NoValidate,
+        catalog,
+        cfg);
+    ASSERT_FALSE(fallback.system_prompt.empty());
+    ASSERT_FALSE(fallback.validation_brief.has_value());
 }
 
 MARMEL_TEST_MAIN()

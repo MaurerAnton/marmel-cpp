@@ -964,7 +964,11 @@ int main(int argc, char** argv) {
             auto bm25 = zim_search::Bm25Index::open(tantivy_dir);
             std::shared_ptr<zim_search::Embedder> embedder;
             if (bm25->has_vectors()) {
-                embedder = zim_search::default_embedder();
+                try {
+                    embedder = zim_search::default_embedder();
+                } catch (const zim_search::ZimSearchError&) {
+                    embedder = nullptr;
+                }
             }
 
             auto engine = std::make_shared<zim_search::SearchEngine>(bm25, embedder, zim_archive);

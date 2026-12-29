@@ -27,22 +27,31 @@ bool is_retryable_status(long status_code) noexcept {
 HttpSseConnection::HttpSseConnection(std::string server_name,
                                      std::string endpoint,
                                      std::chrono::milliseconds request_timeout,
-                                     std::uint64_t retry_base_ms)
+                                     std::uint64_t retry_base_ms,
+                                     std::shared_ptr<std::atomic<bool>> cancel_flag)
     : server_name_(std::move(server_name)),
       endpoint_(std::move(endpoint)),
       request_timeout_(request_timeout),
-      retry_base_ms_(retry_base_ms) {}
+      retry_base_ms_(retry_base_ms),
+      cancel_flag_(std::move(cancel_flag)) {}
 
-std::unique_ptr<HttpSseConnection> HttpSseConnection::connect(std::string_view server_name,
-                                                              const McpServerConfig& cfg,
-                                                              std::string* err_out) {
+bool HttpSseConnection::is_cancelled() const noexcept {
+    return cancel_flag_ && cancel_flag_->load(std::memory_order_acquire);
+}
+
+std::unique_ptr<HttpSseConnection> HttpSseConnection::connect(
+    std::string_view server_name,
+    const McpServerConfig& cfg,
+    std::string* err_out,
+    std::shared_ptr<std::atomic<bool>> cancel_flag) {
     if (!cfg.url.has_value() || cfg.url->empty()) {
         if (err_out) {
             *err_out = "missing `url` for HTTP MCP server '" + std::string(server_name) + "'";
         }
         return nullptr;
     }
-    return establish(server_name, *cfg.url, cfg.request_timeout(), err_out, net::BACKOFF_BASE_MS);
+    return establish(server_name, *cfg.url, cfg.request_timeout(), err_out, net::BACKOFF_BASE_MS,
+                     std::move(cancel_flag));
 }
 
 std::unique_ptr<HttpSseConnection> HttpSseConnection::establish(
@@ -50,9 +59,11 @@ std::unique_ptr<HttpSseConnection> HttpSseConnection::establish(
     std::string_view endpoint,
     std::chrono::milliseconds request_timeout,
     std::string* err_out,
-    std::uint64_t retry_base_ms) {
+    std::uint64_t retry_base_ms,
+    std::shared_ptr<std::atomic<bool>> cancel_flag) {
     std::unique_ptr<HttpSseConnection> conn(new HttpSseConnection(
-        std::string(server_name), std::string(endpoint), request_timeout, retry_base_ms));
+        std::string(server_name), std::string(endpoint), request_timeout, retry_base_ms,
+        std::move(cancel_flag)));
     auto init_res = protocol_initialize(*conn, err_out);
     if (!init_res) {
         return nullptr;
@@ -79,23 +90,28 @@ std::optional<Json> HttpSseConnection::post_once(const JsonRpcRequest& request, 
     bool saw_event = false;
     bool got_reply = false;
     bool sse_timed_out = false;
+    bool non_sse_timed_out = false;
+    bool cancelled = false;
     std::optional<Json> sse_result;
     std::optional<McpError> sse_rpc_err;
-    auto last_event_at = std::chrono::steady_clock::now();
+    const auto req_start = std::chrono::steady_clock::now();
+    auto last_event_at = req_start;
 
     auto on_headers = [&](const net::HttpResponseHead& head) -> bool {
         status_code = head.status_code;
         if (auto it = head.headers.find("mcp-session-id"); it != head.headers.end() && !it->second.empty()) {
             session_id_ = it->second;
         }
-        if (auto it = head.headers.find("content-type"); it != head.headers.end()) {
-            std::string ct = text_util::to_ascii_lower(it->second);
-            if (ct.find("text/event-stream") != std::string::npos) {
-                is_sse = true;
+        if (status_code >= 200 && status_code < 300) {
+            if (auto it = head.headers.find("content-type"); it != head.headers.end()) {
+                std::string ct = text_util::to_ascii_lower(it->second);
+                if (ct.find("text/event-stream") != std::string::npos) {
+                    is_sse = true;
+                }
             }
         }
         last_event_at = std::chrono::steady_clock::now();
-        return true;
+        return !is_cancelled();
     };
 
     auto handle_sse_event = [&](const net::SseEvent& ev) -> bool {
@@ -127,21 +143,46 @@ std::optional<Json> HttpSseConnection::post_once(const JsonRpcRequest& request, 
     };
 
     auto on_tick = [&]() -> bool {
-        if (is_sse && request_timeout_.count() > 0) {
-            auto elapsed = std::chrono::steady_clock::now() - last_event_at;
-            if (elapsed >= request_timeout_) {
-                sse_timed_out = true;
+        if (is_cancelled()) {
+            cancelled = true;
+            return false;
+        }
+        if (request_timeout_.count() > 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (is_sse) {
+                if (now - last_event_at >= request_timeout_) {
+                    sse_timed_out = true;
+                    return false;
+                }
+            } else if (now - req_start >= request_timeout_) {
+                non_sse_timed_out = true;
                 return false;
             }
         }
         return true;
     };
 
-    // For SSE streams, rely on per-event timeout via on_tick (plus connect safety);
-    // for plain JSON responses, total_timeout applies directly.
+    // Never cap streaming POSTs with CURLOPT_TIMEOUT_MS: an active SSE stream
+    // whose events arrive within request_timeout_ must stay alive indefinitely
+    // past request_timeout_ wall time. Both per-event SSE timeouts and non-SSE
+    // total timeouts are enforced deterministically by on_tick above.
     net::HttpClientOptions opts = http_client_options(request_timeout_);
+    opts.total_timeout = std::nullopt;
+    opts.connect_timeout = request_timeout_;
     net::HttpResult res = net::http_post_stream(
         endpoint_, headers, body, opts, on_headers, on_chunk, on_tick, nullptr);
+
+    if (cancelled || is_cancelled()) {
+        if (err_out) {
+            McpError e;
+            e.kind = McpErrorKind::Transport;
+            e.server = server_name_;
+            e.method = request.method;
+            e.message = "MCP request cancelled during shutdown";
+            *err_out = std::move(e);
+        }
+        return std::nullopt;
+    }
 
     if (is_sse) {
         if (!got_reply) {
@@ -191,13 +232,15 @@ std::optional<Json> HttpSseConnection::post_once(const JsonRpcRequest& request, 
     }
 
     // Non-SSE response path
-    if (res.timed_out || !res.transport_error.empty()) {
+    if (non_sse_timed_out || res.timed_out || !res.transport_error.empty()) {
         if (err_out) {
             McpError e;
             e.kind = McpErrorKind::Transport;
             e.server = server_name_;
             e.method = request.method;
-            e.message = res.transport_error.empty() ? "request timed out" : res.transport_error;
+            e.message = (non_sse_timed_out || res.timed_out || res.transport_error.empty())
+                            ? "request timed out"
+                            : res.transport_error;
             *err_out = std::move(e);
         }
         return std::nullopt;
@@ -290,7 +333,7 @@ std::optional<Json> HttpSseConnection::send_request(const JsonRpcRequest& reques
             if (val) return {std::move(*val), std::nullopt};
             return {std::nullopt, std::move(err)};
         },
-        [](const McpError& e) { return e.is_retryable(); },
+        [this](const McpError& e) { return !is_cancelled() && e.is_retryable(); },
         [](const McpError& e) { return e.format(); });
     if (res.is_ok()) return std::move(*res.ok);
     if (err_out && res.err) *err_out = res.err->format();
@@ -311,7 +354,7 @@ bool HttpSseConnection::send_notification(const JsonRpcNotification& notificatio
             }
             return {std::nullopt, std::move(err)};
         },
-        [](const McpError& e) { return e.is_retryable(); },
+        [this](const McpError& e) { return !is_cancelled() && e.is_retryable(); },
         [](const McpError& e) { return e.format(); });
     if (res.is_ok()) return true;
     if (err_out && res.err) *err_out = res.err->format();

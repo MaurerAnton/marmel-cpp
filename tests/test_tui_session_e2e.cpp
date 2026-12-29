@@ -23,6 +23,7 @@
 #include "marmel/harness/harness.hpp"
 #include "marmel/manager/loop.hpp"
 #include "marmel/manager/phase.hpp"
+#include "marmel/orchestrator/bus.hpp"
 #include "marmel/orchestrator/notice.hpp"
 #include "marmel/orchestrator/workers.hpp"
 #include "marmel/session/session.hpp"
@@ -370,6 +371,144 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     config::clear_active();
     orchestrator::clear_all_workers_for_test();
     session_runner::set_resume_request(false, false);
+}
+
+MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
+    // Part A: pause_execution stops auto-nudge while plan still has unchecked tasks!
+    {
+        TempDir ws("session_pause_e2e");
+        harness::ScopedWorkspaceRoot ws_guard(ws.path());
+        orchestrator::clear_all_workers_for_test();
+
+        const manager::Plan plan;
+        ASSERT_TRUE(plan.create("# Plan\n- [ ] t-001: Pending work awaiting user\n"));
+
+        std::atomic<int> calls{0};
+        MockHttpServer srv([&](const HttpRequest&) -> HttpResponse {
+            const int n = ++calls;
+            HttpResponse r;
+            r.status = 200;
+            r.content_type = "text/event-stream";
+            if (n == 1) {
+                r.stream_chunks = {make_sse_tool_call_response(
+                    "call_pause", "pause_execution",
+                    R"({"reason":"Waiting for user decision on API key"})")};
+            } else {
+                r.stream_chunks = {make_sse_chat_response(
+                    "Execution paused — please advise.", "", "stop")};
+            }
+            return r;
+        });
+
+        config::Config cfg;
+        cfg.backend_url = srv.v1_url();
+        cfg.model = "mgr-model";
+        cfg.session_enabled = false;
+        config::set_active(cfg);
+        session_runner::set_resume_request(false, true);
+
+        std::ostringstream out;
+        raw::RawRenderer renderer(&out);
+        auto orch = std::make_shared<orchestrator::OrchestratorManager>(cfg);
+        orchestrator::set_global_orchestrator(orch);
+
+        auto res = session_runner::run_session(cfg, renderer, std::string("Continue plan"), orch);
+        ASSERT_TRUE(res.ok);
+        ASSERT_EQ(calls.load(), 2); // No auto-nudge after pause_execution!
+        ASSERT_CONTAINS(out.str(), "Execution paused");
+        config::clear_active();
+    }
+
+    // Part B: rebirth executes cleanly once, then consecutive rebirth is rejected by guard
+    {
+        TempDir ws("session_rebirth_e2e");
+        harness::ScopedWorkspaceRoot ws_guard(ws.path());
+        orchestrator::clear_all_workers_for_test();
+
+        std::atomic<int> calls{0};
+        std::atomic<bool> saw_rebirth_guard_error{false};
+        MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
+            const int n = ++calls;
+            if (req.body.find("Rebirth checkpoint was already applied") != std::string::npos) {
+                saw_rebirth_guard_error.store(true);
+            }
+            HttpResponse r;
+            r.status = 200;
+            r.content_type = "text/event-stream";
+            if (n == 1) {
+                r.stream_chunks = {make_sse_tool_call_response(
+                    "call_rb1", "rebirth", R"({"summary":"Compacted after phase 1."})")};
+            } else if (n == 2) {
+                r.stream_chunks = {make_sse_tool_call_response(
+                    "call_rb2", "rebirth", R"({"summary":"Second immediate rebirth."})")};
+            } else {
+                r.stream_chunks = {make_sse_chat_response("Proceeding with real work.", "", "stop")};
+            }
+            return r;
+        });
+
+        config::Config cfg;
+        cfg.backend_url = srv.v1_url();
+        cfg.model = "mgr-model";
+        cfg.session_enabled = false;
+        config::set_active(cfg);
+        session_runner::set_resume_request(false, true);
+
+        std::ostringstream out;
+        raw::RawRenderer renderer(&out);
+        auto orch = std::make_shared<orchestrator::OrchestratorManager>(cfg);
+        orchestrator::set_global_orchestrator(orch);
+
+        auto res = session_runner::run_session(cfg, renderer, std::string("Compact and proceed"), orch);
+        ASSERT_TRUE(res.ok);
+        ASSERT_EQ(calls.load(), 3);
+        ASSERT_TRUE(saw_rebirth_guard_error.load());
+        config::clear_active();
+    }
+
+    // Part C: SessionBounds hard-cap deadline & failure-budget enforcement end-to-end
+    {
+        TempDir ws("session_bounds_e2e");
+        harness::ScopedWorkspaceRoot ws_guard(ws.path());
+        orchestrator::clear_all_workers_for_test();
+
+        std::atomic<int> calls{0};
+        MockHttpServer srv([&](const HttpRequest&) -> HttpResponse {
+            const int n = ++calls;
+            HttpResponse r;
+            r.status = 200;
+            r.content_type = "text/event-stream";
+            r.initial_delay = std::chrono::milliseconds(300);
+            r.stream_chunks = {make_sse_tool_call_response(
+                "call_bd_" + std::to_string(n), "list_directory", R"({"path":"."})")};
+            return r;
+        });
+
+        config::Config cfg;
+        cfg.backend_url = srv.v1_url();
+        cfg.model = "mgr-model";
+        cfg.session_enabled = false;
+        config::set_active(cfg);
+        session_runner::set_resume_request(false, true);
+
+        std::ostringstream out;
+        raw::RawRenderer renderer(&out);
+        auto orch = std::make_shared<orchestrator::OrchestratorManager>(cfg);
+        orchestrator::set_global_orchestrator(orch);
+
+        session_runner::SessionBounds bounds = session_runner::SessionBounds::from_config(cfg);
+        bounds.turn_idle = std::chrono::milliseconds(5000);
+        bounds.turn_hard_cap = std::chrono::milliseconds(150);
+        auto res = session_runner::run_session_with_bounds_report(
+            cfg, renderer, std::string("Hit turn deadline"), orch, bounds);
+        ASSERT_FALSE(res.report.stops.empty());
+        ASSERT_EQ(res.report.stops[0].kind, session_runner::BoundStopKind::Deadline);
+        ASSERT_EQ(res.report.stops[0].deadline_kind, manager::DeadlineKind::HardCap);
+        ASSERT_EQ(calls.load(), 1);
+        orchestrator::reset_cancellation();
+        config::clear_active();
+        session_runner::set_resume_request(false, false);
+    }
 }
 
 MARMEL_TEST_MAIN()

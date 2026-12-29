@@ -147,7 +147,8 @@ public:
 };
 
 /// Build a ChatRequest from messages, optional explicit tool list, and StreamConfig.
-/// Normalizes blank reasoning_effort to nullopt and applies recovery clamps when cfg.recovery is set.
+/// Normalizes blank reasoning_effort to nullopt; recovery clamping is applied at
+/// turn dispatch inside chat_client_turn (matching upstream Rust stream.rs).
 types::ChatRequest build_request(const std::vector<types::Message>& messages,
                                  const StreamConfig& cfg,
                                  const std::optional<std::vector<types::ToolDef>>& tools = std::nullopt);

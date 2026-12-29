@@ -33,7 +33,7 @@ jobs:
             -DMARMEL_WARNINGS_AS_ERRORS=ON
 
       - name: Build
-        run: cmake --build build -j"$(nproc)" -- -k 0
+        run: cmake --build build -j"$(nproc)"
 
       - name: Run unit & integration tests
         run: ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 300
@@ -66,7 +66,7 @@ jobs:
             -DMARMEL_ENABLE_SANITIZERS=ON
 
       - name: Build
-        run: cmake --build build -j"$(nproc)" -- -k 0
+        run: cmake --build build -j"$(nproc)"
 
       - name: Run tests under ASan/UBSan
         env:
@@ -76,7 +76,7 @@ jobs:
 
   build-macos:
     name: macOS Clang (Seatbelt + Build & Test)
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +91,7 @@ jobs:
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
 
       - name: Build
-        run: cmake --build build -j"$(sysctl -n hw.ncpu)" -- -k 0
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
 
       - name: Run unit & integration tests
         run: ctest --test-dir build --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 300

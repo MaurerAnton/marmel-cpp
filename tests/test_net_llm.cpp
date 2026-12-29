@@ -266,4 +266,205 @@ MARMEL_TEST(chat_client_reasoning_effort_and_turn_sink) {
     ASSERT_EQ(req_json["reasoning_effort"].as_string(), "high");
 }
 
+MARMEL_TEST(build_request_does_not_mutate_recovery_only_chat_client_turn_does) {
+    StreamConfig scfg;
+    scfg.model = "m";
+    scfg.temperature = 0.85f;
+    scfg.frequency_penalty = 0.0f;
+    scfg.presence_penalty = 0.0f;
+    scfg.recovery = true;
+
+    // Direct build_request MUST NOT mutate sampling parameters even when cfg.recovery is true
+    const auto msgs = std::vector<types::Message>{types::Message::user("hi")};
+    types::ChatRequest direct = build_request(msgs, scfg, std::vector<types::ToolDef>{});
+    ASSERT_TRUE(std::fabs(direct.temperature - 0.85f) < 1e-5f);
+    ASSERT_TRUE(std::fabs(direct.frequency_penalty - 0.0f) < 1e-5f);
+    ASSERT_TRUE(std::fabs(direct.presence_penalty - 0.0f) < 1e-5f);
+
+    // chat_client_turn applies recovery on turn 1, then clears recovery on subsequent nudge
+    std::vector<Json> seen_requests;
+    MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
+        seen_requests.push_back(Json::parse(req.body));
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        if (seen_requests.size() == 1) {
+            // Empty production triggers a nudge turn where recovery must have been cleared
+            r.stream_chunks = {make_sse_chat_response("", "", "stop")};
+        } else {
+            r.stream_chunks = {make_sse_chat_response("done", "", "stop")};
+        }
+        return r;
+    });
+
+    ChatClient client(srv.v1_url(), "m");
+    VecSink sink;
+    auto res = chat_client_turn(client, msgs, scfg, sink, std::vector<types::ToolDef>{});
+    ASSERT_TRUE(res.is_ok());
+    ASSERT_EQ(res.reply->content, "done");
+    ASSERT_EQ(seen_requests.size(), 2U);
+
+    // Turn 1 had apply_recovery applied (temperature clamped <= 0.5, frequency_penalty bumped > 0)
+    const double t1 = seen_requests[0]["temperature"].as_double(1.0);
+    const double fp1 = seen_requests[0]["frequency_penalty"].as_double(0.0);
+    ASSERT_TRUE(t1 <= 0.5001);
+    ASSERT_TRUE(fp1 > 0.0);
+
+    // Turn 2 (after empty-production nudge) restored base sampling params
+    const double t2 = seen_requests[1]["temperature"].as_double(0.0);
+    ASSERT_TRUE(std::fabs(t2 - 0.85) < 1e-3);
+}
+
+MARMEL_TEST(chat_stream_resumable_fallback_continuation_on_resume_error) {
+    struct PauseOnceSink : public StreamSink {
+        int chunks_seen = 0;
+        bool paused_once = false;
+        int pause_callbacks = 0;
+        std::string content;
+
+        void emit(StreamEvent event) override {
+            if (event.kind == StreamEventKind::Content) {
+                content.append(event.text);
+                ++chunks_seen;
+            }
+        }
+        StreamControl poll_control() override {
+            if (!paused_once && chunks_seen >= 1) {
+                paused_once = true;
+                return StreamControl::pause("steer: keep going");
+            }
+            return StreamControl::cont();
+        }
+        PauseAction on_pause(std::string_view) override {
+            ++pause_callbacks;
+            return PauseAction::Resume;
+        }
+    };
+
+    std::atomic<int> req_num{0};
+    MockHttpServer srv([&](const HttpRequest&) -> HttpResponse {
+        const int n = ++req_num;
+        HttpResponse r;
+        if (n == 1) {
+            // Initial stream emits two chunks so sink pauses after chunk 1
+            r.status = 200;
+            r.content_type = "text/event-stream";
+            r.stream_chunks = {
+                "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello \"},\"finish_reason\":null}]}\n\n",
+                "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"dropped\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            };
+            r.chunk_delay = std::chrono::milliseconds(15);
+            return r;
+        }
+        if (n == 2) {
+            // Primary assistant-prefill resume fails with HTTP 400 (non-retryable) -> triggers fallback continuation!
+            r.status = 400;
+            r.body = "assistant prefill not supported";
+            return r;
+        }
+        // Fallback continuation succeeds!
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        r.stream_chunks = {make_sse_chat_response("world!", "", "stop")};
+        return r;
+    });
+
+    ChatClient client(srv.v1_url(), "m");
+    client.with_retry_base_ms(5);
+    StreamConfig scfg;
+    scfg.model = "m";
+    PauseOnceSink sink;
+    auto res = chat_client_turn(client, {types::Message::user("greet")}, scfg, sink,
+                                std::vector<types::ToolDef>{});
+    ASSERT_TRUE(res.is_ok());
+    ASSERT_EQ(sink.pause_callbacks, 1);
+    ASSERT_EQ(req_num.load(), 3);
+    ASSERT_CONTAINS(res.reply->content, "Hello ");
+    ASSERT_CONTAINS(res.reply->content, "world!");
+}
+
+MARMEL_TEST(chat_client_explicit_watchdogs_initial_stall_and_overall) {
+    // 1. InitialTimeout (headers delayed past initial_timeout_secs=1)
+    MockHttpServer srv_init([](const HttpRequest&) -> HttpResponse {
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        r.initial_delay = std::chrono::milliseconds(1600);
+        r.stream_chunks = {make_sse_chat_response("late")};
+        return r;
+    });
+    {
+        ChatClient c(srv_init.v1_url(), "m");
+        c.with_initial_timeout_secs(1)
+            .with_stall_timeout_secs(10)
+            .with_overall_timeout_secs(15)
+            .with_retry_base_ms(5);
+        types::ChatRequest req;
+        req.model = "m";
+        req.stream = true;
+        req.messages.push_back(types::Message::user("slow-init"));
+        auto res = c.chat(req);
+        ASSERT_FALSE(res.is_ok());
+        ASSERT_TRUE(res.error.has_value());
+        ASSERT_EQ(res.error->kind, ChatErrorKind::InitialTimeout);
+    }
+
+    // 2. StallTimeout (first chunk arrives within initial_timeout, then silence past stall_timeout=1)
+    MockHttpServer srv_stall([](const HttpRequest&) -> HttpResponse {
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        r.chunk_delay = std::chrono::milliseconds(1500);
+        r.stream_chunks = {
+            "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"never\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        };
+        return r;
+    });
+    {
+        ChatClient c(srv_stall.v1_url(), "m");
+        c.with_initial_timeout_secs(5)
+            .with_stall_timeout_secs(1)
+            .with_overall_timeout_secs(15)
+            .with_retry_base_ms(5);
+        types::ChatRequest req;
+        req.model = "m";
+        req.stream = true;
+        req.messages.push_back(types::Message::user("stall"));
+        auto res = c.chat(req);
+        ASSERT_FALSE(res.is_ok());
+        ASSERT_TRUE(res.error.has_value());
+        ASSERT_EQ(res.error->kind, ChatErrorKind::StallTimeout);
+    }
+
+    // 3. Overall watchdog (ReadTimeout, NOT generic Transport!) while chunks keep trickling every 250ms
+    MockHttpServer srv_overall([](const HttpRequest&) -> HttpResponse {
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+        r.chunk_delay = std::chrono::milliseconds(250);
+        for (int i = 0; i < 12; ++i) {
+            r.stream_chunks.push_back(
+                "data: {\"id\":\"1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\n");
+        }
+        r.stream_chunks.push_back("data: [DONE]\n\n");
+        return r;
+    });
+    {
+        ChatClient c(srv_overall.v1_url(), "m");
+        c.with_initial_timeout_secs(5)
+            .with_stall_timeout_secs(5)
+            .with_overall_timeout_secs(1)
+            .with_retry_base_ms(5);
+        types::ChatRequest req;
+        req.model = "m";
+        req.stream = true;
+        req.messages.push_back(types::Message::user("overall"));
+        auto res = c.chat(req);
+        ASSERT_FALSE(res.is_ok());
+        ASSERT_TRUE(res.error.has_value());
+        ASSERT_EQ(res.error->kind, ChatErrorKind::ReadTimeout);
+    }
+}
+
 MARMEL_TEST_MAIN()

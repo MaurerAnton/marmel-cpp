@@ -716,9 +716,9 @@ ChatResult ChatClient::chat_stream(const types::ChatRequest& req,
 
         net::HttpClientOptions http_opts;
         http_opts.connect_timeout = std::chrono::seconds(10);
-        if (overall_timeout_secs_ > 0) {
-            http_opts.total_timeout = std::chrono::seconds(overall_timeout_secs_);
-        }
+        // Leave http_opts.total_timeout unset so libcurl never prematurely converts
+        // the explicit overall/initial/stall watchdogs below into generic Transport
+        // errors (matches Rust llm/client.rs where the HTTP client has no total timeout).
 
         const auto req_start = std::chrono::steady_clock::now();
         auto last_event_at = req_start;

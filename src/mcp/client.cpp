@@ -93,11 +93,13 @@ struct ConnectClientOutcome {
     std::string error;
 };
 
-ConnectClientOutcome connect_client(std::string_view name, const McpServerConfig& cfg) {
+ConnectClientOutcome connect_client(std::string_view name,
+                                    const McpServerConfig& cfg,
+                                    std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr) {
     ConnectClientOutcome out;
     if (cfg.command.has_value() && !cfg.command->empty()) {
         std::string err;
-        auto conn = StdioMcpConnection::spawn(name, cfg, &err);
+        auto conn = StdioMcpConnection::spawn(name, cfg, &err, std::move(cancel_flag));
         if (!conn) {
             async::log_warn("mcp", "Failed to start MCP server '" + std::string(name) + "': " + err);
             out.error = "failed to start MCP server '" + std::string(name) + "': " + err;
@@ -109,7 +111,7 @@ ConnectClientOutcome connect_client(std::string_view name, const McpServerConfig
     }
     if (cfg.url.has_value() && !cfg.url->empty()) {
         std::string err;
-        auto conn = HttpSseConnection::connect(name, cfg, &err);
+        auto conn = HttpSseConnection::connect(name, cfg, &err, std::move(cancel_flag));
         if (!conn) {
             async::log_warn("mcp", "Failed to connect to MCP server '" + std::string(name) + "': " + err);
             out.error = "failed to connect to MCP server '" + std::string(name) + "': " + err;
@@ -262,24 +264,30 @@ std::optional<McpNameError> validate_composed_registration(std::string_view serv
 // ── Stdio MCP Connection ───────────────────────────────────────────────────
 
 StdioMcpConnection::StdioMcpConnection(std::string server_name,
-                                       std::chrono::milliseconds request_timeout)
-    : server_name_(std::move(server_name)), request_timeout_(request_timeout) {}
+                                       std::chrono::milliseconds request_timeout,
+                                       std::shared_ptr<std::atomic<bool>> cancel_flag)
+    : server_name_(std::move(server_name)),
+      request_timeout_(request_timeout),
+      cancel_flag_(std::move(cancel_flag)) {}
 
 StdioMcpConnection::~StdioMcpConnection() {
     shutdown();
 }
 
-std::unique_ptr<StdioMcpConnection> StdioMcpConnection::spawn(std::string_view server_name,
-                                                              const McpServerConfig& cfg,
-                                                              std::string* err_out) {
-    return spawn_with(server_name, cfg, cfg.request_timeout(), err_out);
+std::unique_ptr<StdioMcpConnection> StdioMcpConnection::spawn(
+    std::string_view server_name,
+    const McpServerConfig& cfg,
+    std::string* err_out,
+    std::shared_ptr<std::atomic<bool>> cancel_flag) {
+    return spawn_with(server_name, cfg, cfg.request_timeout(), err_out, std::move(cancel_flag));
 }
 
 std::unique_ptr<StdioMcpConnection> StdioMcpConnection::spawn_with(
     std::string_view server_name,
     const McpServerConfig& cfg,
     std::chrono::milliseconds request_timeout,
-    std::string* err_out) {
+    std::string* err_out,
+    std::shared_ptr<std::atomic<bool>> cancel_flag) {
     if (!cfg.command.has_value() || cfg.command->empty()) {
         if (err_out) {
             *err_out = "missing `command` for stdio MCP server '" + std::string(server_name) + "'";
@@ -351,7 +359,7 @@ std::unique_ptr<StdioMcpConnection> StdioMcpConnection::spawn_with(
     set_nonblock(err_pipe[0]);
 
     std::unique_ptr<StdioMcpConnection> conn(
-        new StdioMcpConnection(std::string(server_name), request_timeout));
+        new StdioMcpConnection(std::string(server_name), request_timeout, std::move(cancel_flag)));
     conn->child_pid_ = static_cast<int>(pid);
     conn->stdin_fd_ = in_pipe[1];
     conn->stdout_fd_ = out_pipe[0];
@@ -412,11 +420,17 @@ std::optional<Json> StdioMcpConnection::send_request(const JsonRpcRequest& reque
         return std::nullopt;
     }
 
-    auto read_one_line = [&](std::string& line_out, bool& eof_out, bool& timed_out_out) -> bool {
+    auto read_one_line = [&](std::string& line_out, bool& eof_out, bool& timed_out_out,
+                             bool& cancelled_out) -> bool {
         eof_out = false;
         timed_out_out = false;
+        cancelled_out = false;
         auto deadline = std::chrono::steady_clock::now() + request_timeout_;
         while (true) {
+            if (cancel_flag_ && cancel_flag_->load(std::memory_order_acquire)) {
+                cancelled_out = true;
+                return false;
+            }
             if (std::size_t nl = stdout_buf_.find('\n'); nl != std::string::npos) {
                 line_out = stdout_buf_.substr(0, nl);
                 stdout_buf_.erase(0, nl + 1);
@@ -463,16 +477,21 @@ std::optional<Json> StdioMcpConnection::send_request(const JsonRpcRequest& reque
         std::string line;
         bool eof = false;
         bool timed_out = false;
-        if (!read_one_line(line, eof, timed_out)) {
+        bool cancelled = false;
+        if (!read_one_line(line, eof, timed_out, cancelled)) {
             auto elapsed_ms = static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - start_time)
                     .count());
-            std::string msg = timed_out
-                                  ? ("timeout waiting for MCP server '" + server_name_ +
-                                     "' response (" +
-                                     std::to_string(request_timeout_.count() / 1000) + "s)")
-                                  : ("MCP server '" + server_name_ + "' closed stdout stream");
+            std::string msg;
+            if (cancelled) {
+                msg = "MCP server '" + server_name_ + "' request cancelled during shutdown";
+            } else if (timed_out) {
+                msg = "timeout waiting for MCP server '" + server_name_ + "' response (" +
+                      std::to_string(request_timeout_.count() / 1000) + "s)";
+            } else {
+                msg = "MCP server '" + server_name_ + "' closed stdout stream";
+            }
             debug_log::log_mcp_response(server_name_, request.method, elapsed_ms, msg, true);
             if (err_out) *err_out = msg;
             return std::nullopt;
@@ -745,53 +764,84 @@ void McpManager::start_reaper() {
     if (reaper_thread_.joinable()) return;
     stop_reaper_.store(false, std::memory_order_release);
     reaper_thread_ = std::thread([this] {
+        std::unique_lock<std::mutex> lock(reaper_mu_);
         while (!stop_reaper_.load(std::memory_order_acquire)) {
-            for (int i = 0; i < 60 && !stop_reaper_.load(std::memory_order_acquire); ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            }
-            if (!stop_reaper_.load(std::memory_order_acquire)) {
-                (void)reap_idle_connections();
-            }
+            reaper_cv_.wait_for(lock, std::chrono::seconds(30), [this] {
+                return stop_reaper_.load(std::memory_order_acquire);
+            });
+            if (stop_reaper_.load(std::memory_order_acquire)) break;
+            lock.unlock();
+            (void)reap_idle_connections();
+            lock.lock();
         }
     });
 }
 
-void McpManager::boot_servers_impl(const std::map<std::string, McpServerConfig>& servers) {
-    struct PerServerRes {
-        std::string name;
-        bool skipped = false;
-        std::shared_ptr<ServerSlot> slot;
-        std::vector<McpTool> tools;
-        std::optional<std::string> instructions;
-        std::string error;
-    };
-
-    std::vector<std::future<PerServerRes>> futs;
+std::vector<McpManager::PerServerBootRes> McpManager::run_server_boots(
+    const std::map<std::string, McpServerConfig>& servers,
+    std::shared_ptr<std::atomic<bool>> cancel_flag) {
+    std::vector<std::future<PerServerBootRes>> futs;
     futs.reserve(servers.size());
     for (const auto& [name, cfg] : servers) {
-        futs.push_back(std::async(std::launch::async, [name, cfg]() -> PerServerRes {
-            PerServerRes r;
+        futs.push_back(std::async(std::launch::async, [name, cfg, cancel_flag]() -> PerServerBootRes {
+            PerServerBootRes r;
             r.name = name;
-            if ((!cfg.command || cfg.command->empty()) && (!cfg.url || cfg.url->empty())) {
-                r.skipped = true;
-                return r;
+            try {
+                if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+                    r.error = "MCP boot cancelled during shutdown";
+                    return r;
+                }
+                if ((!cfg.command || cfg.command->empty()) && (!cfg.url || cfg.url->empty())) {
+                    r.skipped = true;
+                    return r;
+                }
+                auto conn = connect_client(name, cfg, cancel_flag);
+                if (!conn.client) {
+                    r.error = conn.error;
+                    return r;
+                }
+                if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+                    conn.client->shutdown();
+                    r.error = "MCP boot cancelled during shutdown";
+                    return r;
+                }
+                if (auto tools = conn.client->list_tools()) {
+                    r.tools = std::move(*tools);
+                }
+                r.instructions = std::move(conn.instructions);
+                r.slot = std::make_shared<ServerSlot>(name, cfg, std::move(conn.client));
+            } catch (const std::exception& ex) {
+                r.error = "MCP server '" + name + "' boot threw exception: " + ex.what();
+            } catch (...) {
+                r.error = "MCP server '" + name + "' boot threw unknown exception";
             }
-            auto conn = connect_client(name, cfg);
-            if (!conn.client) {
-                r.error = conn.error;
-                return r;
-            }
-            if (auto tools = conn.client->list_tools()) {
-                r.tools = std::move(*tools);
-            }
-            r.instructions = std::move(conn.instructions);
-            r.slot = std::make_shared<ServerSlot>(name, cfg, std::move(conn.client));
             return r;
         }));
     }
 
+    std::vector<PerServerBootRes> results;
+    results.reserve(futs.size());
     for (auto& fut : futs) {
-        PerServerRes r = fut.get();
+        PerServerBootRes r;
+        try {
+            r = fut.get();
+        } catch (const std::exception& ex) {
+            r.error = std::string("MCP boot task exception: ") + ex.what();
+        } catch (...) {
+            r.error = "MCP boot task unknown exception";
+        }
+        results.push_back(std::move(r));
+    }
+    return results;
+}
+
+void McpManager::apply_boot_results(std::vector<PerServerBootRes> results,
+                                    const std::shared_ptr<std::atomic<bool>>& cancel_flag) {
+    for (auto& r : results) {
+        if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+            if (r.slot) r.slot->disconnect();
+            continue;
+        }
         std::lock_guard<std::mutex> lock(mu_);
         if (r.skipped) continue;
         if (!r.slot) {
@@ -809,8 +859,44 @@ void McpManager::boot_servers_impl(const std::map<std::string, McpServerConfig>&
         slots_[r.name] = std::move(r.slot);
     }
 
-    std::lock_guard<std::mutex> lock(mu_);
-    status_.complete = true;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        status_.complete = true;
+    }
+    boot_wait_cv_.notify_all();
+}
+
+void McpManager::boot_servers_impl(const std::map<std::string, McpServerConfig>& servers,
+                                   std::shared_ptr<std::atomic<bool>> cancel_flag) {
+    auto results = run_server_boots(servers, cancel_flag);
+    apply_boot_results(std::move(results), cancel_flag);
+}
+
+void McpManager::boot_servers_async_entry(std::weak_ptr<McpManager> weak_mgr,
+                                          std::shared_ptr<BootControl> ctrl,
+                                          std::map<std::string, McpServerConfig> servers) {
+    struct DoneGuard {
+        std::shared_ptr<BootControl> ctrl;
+        ~DoneGuard() {
+            if (ctrl) {
+                {
+                    std::lock_guard<std::mutex> lock(ctrl->mu);
+                    ctrl->done = true;
+                }
+                ctrl->cv.notify_all();
+            }
+        }
+    } guard{ctrl};
+
+    const auto cancel_flag = ctrl ? ctrl->cancelled : nullptr;
+    auto results = run_server_boots(servers, cancel_flag);
+    if (auto mgr = weak_mgr.lock()) {
+        mgr->apply_boot_results(std::move(results), cancel_flag);
+    } else {
+        for (auto& r : results) {
+            if (r.slot) r.slot->disconnect();
+        }
+    }
 }
 
 std::shared_ptr<McpManager> McpManager::boot(const std::map<std::string, McpServerConfig>& servers) {
@@ -820,7 +906,11 @@ std::shared_ptr<McpManager> McpManager::boot(const std::map<std::string, McpServ
         mgr->status_.complete = false;
         mgr->status_.servers_total = servers.size();
     }
-    mgr->boot_servers_impl(servers);
+    mgr->boot_servers_impl(servers, mgr->boot_ctrl_->cancelled);
+    {
+        std::lock_guard<std::mutex> lock(mgr->boot_ctrl_->mu);
+        mgr->boot_ctrl_->done = true;
+    }
     mgr->start_reaper();
     return mgr;
 }
@@ -833,21 +923,17 @@ std::shared_ptr<McpManager> McpManager::boot_async(
         mgr->status_.complete = false;
         mgr->status_.servers_total = servers.size();
     }
-    mgr->boot_thread_ = std::thread([mgr_ptr = mgr.get(), servers]() {
-        mgr_ptr->boot_servers_impl(servers);
-    });
+    std::weak_ptr<McpManager> weak_mgr = mgr;
+    auto ctrl = mgr->boot_ctrl_;
+    mgr->boot_thread_ = std::thread(
+        &McpManager::boot_servers_async_entry, std::move(weak_mgr), std::move(ctrl), servers);
     mgr->start_reaper();
     return mgr;
 }
 
 void McpManager::wait_until_boot_complete() const {
-    while (true) {
-        {
-            std::lock_guard<std::mutex> lock(mu_);
-            if (status_.complete) return;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    std::unique_lock<std::mutex> lock(mu_);
+    boot_wait_cv_.wait(lock, [this] { return status_.complete; });
 }
 
 McpBootStatus McpManager::boot_status() const {
@@ -961,13 +1047,52 @@ std::size_t McpManager::reap_idle_connections() {
 }
 
 void McpManager::shutdown() {
+    // 1. Stop and join the idle reaper first so shutdown never blocks on background reaping.
     stop_reaper_.store(true, std::memory_order_release);
-    if (boot_thread_.joinable()) {
-        boot_thread_.join();
-    }
+    reaper_cv_.notify_all();
     if (reaper_thread_.joinable()) {
         reaper_thread_.join();
     }
+
+    // 2. Cancel any in-flight MCP boot handshakes and wait within a bounded budget.
+    if (boot_ctrl_) {
+        boot_ctrl_->cancelled->store(true, std::memory_order_release);
+        if (boot_thread_.joinable()) {
+            if (boot_thread_.get_id() == std::this_thread::get_id()) {
+                boot_thread_.detach();
+            } else {
+                std::unique_lock<std::mutex> lock(boot_ctrl_->mu);
+                const bool finished = boot_ctrl_->cv.wait_for(
+                    lock, std::chrono::milliseconds(500), [this] { return boot_ctrl_->done; });
+                lock.unlock();
+                if (finished) {
+                    boot_thread_.join();
+                } else {
+                    // Pathological hung server exceeded shutdown budget: unblock any waiters
+                    // and detach safely (thread only captures weak_ptr + shared BootControl).
+                    {
+                        std::lock_guard<std::mutex> mlock(mu_);
+                        status_.complete = true;
+                    }
+                    boot_wait_cv_.notify_all();
+                    boot_thread_.detach();
+                }
+            }
+        }
+    } else if (boot_thread_.joinable()) {
+        if (boot_thread_.get_id() == std::this_thread::get_id()) {
+            boot_thread_.detach();
+        } else {
+            boot_thread_.join();
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        status_.complete = true;
+    }
+    boot_wait_cv_.notify_all();
+
     std::vector<std::shared_ptr<ServerSlot>> snap;
     {
         std::lock_guard<std::mutex> lock(mu_);

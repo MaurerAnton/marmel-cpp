@@ -14,6 +14,7 @@
 #include "marmel/async_util.hpp"
 #include "marmel/config.hpp"
 #include "marmel/debug_log.hpp"
+#include "marmel/harness/workspace.hpp"
 #include "marmel/json.hpp"
 #include "marmel/markers.hpp"
 #include "marmel/plan_parse.hpp"
@@ -348,6 +349,41 @@ max_sessions = 4
     std::ifstream ifs(log_file);
     std::string content((std::istreambuf_iterator<char>(ifs)), {});
     ASSERT_CONTAINS(content, "hello debug");
+}
+
+MARMEL_TEST(workspace_rotate_log_file_generations_and_threshold) {
+    TempDir tmp("marmel_logrot");
+    const auto log_path = tmp.path() / "marmel.log";
+
+    // Below threshold: no rotation performed
+    {
+        std::ofstream ofs(log_path);
+        ofs << "small";
+    }
+    harness::workspace::rotate_log_file(log_path, 64, 3);
+    ASSERT_TRUE(std::filesystem::exists(log_path));
+    ASSERT_FALSE(std::filesystem::exists(harness::workspace::backup_path(log_path, 1)));
+
+    // Exceed threshold across 4 generations -> .1, .2, .3 kept; .4 never created
+    for (int gen = 1; gen <= 4; ++gen) {
+        std::ofstream ofs(log_path);
+        ofs << "generation-" << gen << "-" << std::string(100, 'X');
+        ofs.close();
+        harness::workspace::rotate_log_file(log_path, 64, 3);
+        ASSERT_FALSE(std::filesystem::exists(log_path));
+    }
+    ASSERT_TRUE(std::filesystem::exists(harness::workspace::backup_path(log_path, 1)));
+    ASSERT_TRUE(std::filesystem::exists(harness::workspace::backup_path(log_path, 2)));
+    ASSERT_TRUE(std::filesystem::exists(harness::workspace::backup_path(log_path, 3)));
+    ASSERT_FALSE(std::filesystem::exists(harness::workspace::backup_path(log_path, 4)));
+
+    std::ifstream ifs1(harness::workspace::backup_path(log_path, 1));
+    std::string latest((std::istreambuf_iterator<char>(ifs1)), {});
+    ASSERT_CONTAINS(latest, "generation-4-");
+
+    std::ifstream ifs3(harness::workspace::backup_path(log_path, 3));
+    std::string oldest((std::istreambuf_iterator<char>(ifs3)), {});
+    ASSERT_CONTAINS(oldest, "generation-2-");
 }
 
 MARMEL_TEST_MAIN()

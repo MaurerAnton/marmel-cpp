@@ -262,14 +262,18 @@ private:
                             marmel::orchestrator::cancel_all();
                             marmel::ui::tui::AnsiTerminal::emergency_leave_alt_screen();
                             marmel::ui::restore_terminal_state();
+                            // Let the main thread perform its normal shutdown and session
+                            // commit without racing commit_from_panic() concurrently; if
+                            // main fails to unwind within SIGNAL_RUN_GRACE (or a second
+                            // signal arrives), the emergency paths below flush before _Exit.
+                        } else {
+                            marmel::ui::tui::AnsiTerminal::emergency_leave_alt_screen();
+                            marmel::ui::restore_terminal_state();
                             if (auto outcome = marmel::ui::session_runner::commit_from_panic();
                                 outcome.attempted) {
                                 std::cerr << "signal " << signal_name_for(sig)
                                           << ": session flush: " << outcome.detail << "\n";
                             }
-                        } else {
-                            marmel::ui::tui::AnsiTerminal::emergency_leave_alt_screen();
-                            marmel::ui::restore_terminal_state();
                             std::cerr << "run stopped by " << signal_name_for(sig)
                                       << ": exiting " << (128 + sig) << "\n";
                             std::_Exit(128 + sig);
@@ -285,6 +289,11 @@ private:
                     marmel::ui::tui::AnsiTerminal::emergency_leave_alt_screen();
                     marmel::ui::restore_terminal_state();
                     const int sig = exit_signal_.load(std::memory_order_acquire);
+                    if (auto outcome = marmel::ui::session_runner::commit_from_panic();
+                        outcome.attempted) {
+                        std::cerr << "signal " << signal_name_for(sig)
+                                  << ": session flush: " << outcome.detail << "\n";
+                    }
                     std::cerr << "run stopped by " << signal_name_for(sig)
                               << ": exiting " << (128 + sig) << "\n";
                     std::_Exit(128 + sig);
@@ -375,13 +384,17 @@ int main(int argc, char** argv) {
     marmel::ui::session_runner::set_resume_request(args.resume, args.fresh);
     marmel::manager::set_keep_session(args.keep_session);
 
+    auto workspace = marmel::harness::workspace::Workspace::create_default();
+    if (workspace.has_value()) {
+        // Rotate .marmel/marmel.log on startup (5 MiB max size, 3 backup generations).
+        marmel::harness::workspace::rotate_log_file(
+            workspace->log_path(), 5ULL * 1024ULL * 1024ULL, 3);
+    }
+
     if (cfg.debug) {
-        std::filesystem::path debug_path = ".marmel/debug.log";
-        if (auto ws = marmel::harness::workspace::Workspace::create_default(); ws.has_value()) {
-            debug_path = ws->root() / "debug.log";
-        } else {
-            debug_path = "debug.log";
-        }
+        std::filesystem::path debug_path =
+            workspace.has_value() ? (workspace->root() / "debug.log")
+                                  : std::filesystem::path("debug.log");
         marmel::debug_log::init(debug_path);
     }
 

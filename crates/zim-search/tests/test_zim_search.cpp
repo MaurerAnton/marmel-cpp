@@ -4,10 +4,12 @@
 // HTML extraction, Okapi BM25 inverted index, disk vector store,
 // multi-archive manager, MCP tool handlers, and HTTP web UI.
 
+#include "common/mock_http_server.hpp"
 #include "common/test_harness.hpp"
 #include "common/test_scratch.hpp"
 
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -271,6 +273,122 @@ MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
         ofs << "NOT_A_VALID_ZIM_HEADER_BYTES_00000000000000000000000000000000000000000000000000000000";
     }
     ASSERT_THROWS(ZimArchive::open(bad_zim), std::exception);
+}
+
+MARMEL_TEST(zim_default_embedder_honest_error_mcp_refusal_and_live_http_embedder) {
+    struct EnvGuard {
+        std::string key;
+        std::optional<std::string> prev;
+        explicit EnvGuard(std::string k) : key(std::move(k)) {
+            if (const char* v = std::getenv(key.c_str())) prev = std::string(v);
+        }
+        ~EnvGuard() {
+            if (prev.has_value()) {
+                ::setenv(key.c_str(), prev->c_str(), 1);
+            } else {
+                ::unsetenv(key.c_str());
+            }
+        }
+    };
+
+    EnvGuard g_ep("ZIM_EMBED_ENDPOINT");
+    EnvGuard g_model("ZIM_EMBED_MODEL");
+    EnvGuard g_dim("ZIM_EMBED_DIM");
+    ::unsetenv("ZIM_EMBED_ENDPOINT");
+    ::unsetenv("ZIM_EMBED_MODEL");
+    ::unsetenv("ZIM_EMBED_DIM");
+
+    // 1. default_embedder() MUST throw ErrorKind::Embedding when ZIM_EMBED_ENDPOINT is unset
+    bool threw_embedding_err = false;
+    try {
+        (void)default_embedder();
+    } catch (const ZimSearchError& ex) {
+        threw_embedding_err = (ex.kind() == ErrorKind::Embedding) &&
+                              (ex.detail().find("ZIM_EMBED_ENDPOINT") != std::string::npos);
+    }
+    ASSERT_TRUE(threw_embedding_err);
+
+    // 2. MCP index_archive(semantic=true) without configured embedder returns is_error=true
+    //    while still leaving the BM25 lexical index built and searchable!
+    TempDir tmp("zim_http_emb");
+    auto zim_dir = tmp.path() / "zims";
+    auto idx_dir = tmp.path() / "indexes";
+    std::filesystem::create_directories(zim_dir);
+    std::filesystem::create_directories(idx_dir);
+
+    ZimWriteOptions opts;
+    opts.compression = "zstd";
+    opts.metadata = {{"Title", "Science Embed"}, {"Language", "eng"}};
+    ZimWriter::write(zim_dir / "science.zim", sample_entries(), opts);
+
+    ArchiveManager mgr_unconfigured(zim_dir, idx_dir);
+    auto [idx_msg, idx_err] = handle_mcp_tool_call(
+        mgr_unconfigured,
+        "index_archive",
+        marmel::Json::object({{"archive", "science"}, {"semantic", true}}),
+        false);
+    ASSERT_TRUE(idx_err);
+    ASSERT_CONTAINS(idx_msg, "ZIM_EMBED_ENDPOINT");
+    ASSERT_CONTAINS(idx_msg, "BM25");
+
+    // BM25 search works immediately despite semantic refusal
+    auto bm25_only = mgr_unconfigured.search("science", "Hilbert space", SearchMode::BM25, 0, 5, false);
+    ASSERT_FALSE(bm25_only.results.empty());
+    ASSERT_EQ(bm25_only.results[0].result.title, "Quantum mechanics");
+
+    // 3. Real HttpEmbedder wired via ZIM_EMBED_ENDPOINT over loopback MockHttpServer!
+    std::atomic<int> embed_calls{0};
+    MockHttpServer emb_srv([&](const HttpRequest& req) -> HttpResponse {
+        ++embed_calls;
+        marmel::Json body = marmel::Json::parse(req.body);
+        std::vector<std::string> inputs;
+        if (const auto* inp = body.get("input")) {
+            if (inp->is_array()) {
+                for (const auto& item : inp->as_array()) inputs.push_back(item.as_string());
+            } else if (inp->is_string()) {
+                inputs.push_back(inp->as_string());
+            }
+        }
+        marmel::Json::Array data;
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            const bool is_rel = (inputs[i].find("Einstein") != std::string::npos ||
+                                 inputs[i].find("relativity") != std::string::npos ||
+                                 inputs[i].find("spacetime") != std::string::npos);
+            marmel::Json::Array vec = is_rel
+                ? marmel::Json::Array{marmel::Json(0.1), marmel::Json(0.95), marmel::Json(0.2), marmel::Json(0.0)}
+                : marmel::Json::Array{marmel::Json(0.95), marmel::Json(0.1), marmel::Json(0.0), marmel::Json(0.2)};
+            data.push_back(marmel::Json::object({
+                {"index", static_cast<unsigned long long>(i)},
+                {"embedding", marmel::Json(std::move(vec))},
+            }));
+        }
+        HttpResponse resp;
+        resp.status = 200;
+        resp.content_type = "application/json";
+        resp.body = marmel::Json::object({{"data", marmel::Json(std::move(data))}}).dump();
+        return resp;
+    });
+
+    const std::string ep_url = emb_srv.base_url() + "/v1/embeddings";
+    ::setenv("ZIM_EMBED_ENDPOINT", ep_url.c_str(), 1);
+    ::setenv("ZIM_EMBED_MODEL", "test-embed-v1", 1);
+    ::setenv("ZIM_EMBED_DIM", "4", 1);
+
+    auto http_emb = default_embedder();
+    ASSERT_TRUE(http_emb != nullptr);
+    ASSERT_EQ(http_emb->model_name(), "test-embed-v1");
+    ASSERT_EQ(http_emb->dimension(), 4U);
+
+    ArchiveManager mgr_live(zim_dir, tmp.path() / "idx_live");
+    SemanticOptions sopts;
+    sopts.lead_only = true;
+    const size_t n = mgr_live.build_index("science", true, sopts);
+    ASSERT_TRUE(n > 0U);
+    ASSERT_TRUE(embed_calls.load() >= 1);
+
+    auto sem_res = mgr_live.search("science", "Einstein spacetime", SearchMode::Semantic, 0, 5, false);
+    ASSERT_FALSE(sem_res.results.empty());
+    ASSERT_EQ(sem_res.results[0].result.title, "General relativity");
 }
 
 MARMEL_TEST_MAIN()

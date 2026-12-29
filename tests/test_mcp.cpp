@@ -355,4 +355,128 @@ MARMEL_TEST(mcp_mock_server_and_slot_on_demand) {
     ASSERT_EQ(mock->called_names[0], "query");
 }
 
+MARMEL_TEST(mcp_http_sse_per_event_timeout_survives_past_total_duration_and_stalls_cleanly) {
+    // Part A: 4 chunks spaced 220ms apart (~880ms total) with request_timeout=550ms MUST SUCCEED
+    // because curl no longer enforces CURLOPT_TIMEOUT_MS over active SSE streams.
+    MockHttpServer active_srv([](const HttpRequest& req) -> HttpResponse {
+        Json body = Json::parse(req.body);
+        std::string method = body.str_or("method", "");
+        HttpResponse resp;
+        resp.status = 200;
+        if (method == "notifications/initialized") {
+            resp.status = 202;
+            return resp;
+        }
+        std::uint64_t id = body["id"].as_u64();
+        if (method == "initialize") {
+            resp.content_type = "application/json";
+            resp.body = R"({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2024-11-05","capabilities":{}}})";
+            return resp;
+        }
+        resp.content_type = "text/event-stream";
+        resp.chunk_delay = std::chrono::milliseconds(220);
+        std::string reply = Json::object({
+            {"jsonrpc", "2.0"},
+            {"id", static_cast<unsigned long long>(id)},
+            {"result", Json::object({{"content", Json::array({
+                Json::object({{"type", "text"}, {"text", "long-sse-survived"}})
+            })}})}
+        }).dump();
+        resp.stream_chunks = {
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"step\":1}}\n\n",
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"step\":2}}\n\n",
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"step\":3}}\n\n",
+            "data: " + reply + "\n\n"
+        };
+        return resp;
+    });
+
+    std::string err;
+    auto conn = HttpSseConnection::establish(
+        "long_sse", active_srv.base_url() + "/mcp", std::chrono::milliseconds(550), &err, 10);
+    ASSERT_TRUE(conn != nullptr);
+    auto out = conn->call_tool("slow_ok", Json::object(), &err);
+    ASSERT_TRUE(out.has_value());
+    ASSERT_EQ(*out, "long-sse-survived");
+
+    // Part B: Stalled SSE stream (silence 800ms > request_timeout 350ms) times out with SSE timeout error
+    MockHttpServer stall_srv([](const HttpRequest& req) -> HttpResponse {
+        Json body = Json::parse(req.body);
+        std::string method = body.str_or("method", "");
+        HttpResponse resp;
+        resp.status = 200;
+        if (method == "notifications/initialized") {
+            resp.status = 202;
+            return resp;
+        }
+        if (method == "initialize") {
+            resp.content_type = "application/json";
+            resp.body = R"({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2024-11-05","capabilities":{}}})";
+            return resp;
+        }
+        resp.content_type = "text/event-stream";
+        resp.chunk_delay = std::chrono::milliseconds(900);
+        resp.stream_chunks = {
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n"
+        };
+        return resp;
+    });
+
+    auto conn2 = HttpSseConnection::establish(
+        "stall_sse", stall_srv.base_url() + "/mcp", std::chrono::milliseconds(350), &err, 5);
+    ASSERT_TRUE(conn2 != nullptr);
+    err.clear();
+    auto stalled = conn2->call_tool("never_replies", Json::object(), &err);
+    ASSERT_FALSE(stalled.has_value());
+    ASSERT_CONTAINS(err, "timed out");
+}
+
+MARMEL_TEST(mcp_manager_bounded_shutdown_on_hung_stdio_boot_and_mixed_failure) {
+    // 1. Hung stdio MCP server with 120s timeout MUST abort & shut down within <1500ms!
+    McpServerConfig hung_cfg;
+    hung_cfg.command = "python3";
+    hung_cfg.args = {"-c", "import time; time.sleep(60)"};
+    hung_cfg.request_timeout_secs = 120;
+
+    std::map<std::string, McpServerConfig> hung_map;
+    hung_map["hung_srv"] = hung_cfg;
+
+    auto mgr = McpManager::boot_async(hung_map);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    const auto t0 = std::chrono::steady_clock::now();
+    mgr->shutdown();
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+    ASSERT_TRUE(elapsed_ms < 1500);
+    ASSERT_TRUE(mgr->boot_status().complete);
+
+    // 2. Destructor without explicit shutdown() also unwinds cleanly without deadlocking
+    const auto t1 = std::chrono::steady_clock::now();
+    {
+        auto mgr2 = McpManager::boot_async(hung_map);
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    }
+    const auto dtor_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t1)
+                             .count();
+    ASSERT_TRUE(dtor_ms < 1500);
+
+    // 3. Invalid/nonexistent MCP server fails cleanly without terminating process
+    McpServerConfig bad_cfg;
+    bad_cfg.command = "/nonexistent/marmel_mcp_binary_404";
+    bad_cfg.request_timeout_secs = 5;
+
+    std::map<std::string, McpServerConfig> bad_map;
+    bad_map["missing_srv"] = bad_cfg;
+    auto mgr3 = McpManager::boot_async(bad_map);
+    mgr3->wait_until_boot_complete();
+    auto st3 = mgr3->boot_status();
+    ASSERT_TRUE(st3.complete);
+    ASSERT_EQ(st3.servers_failed, 1U);
+    ASSERT_EQ(st3.servers_ready, 0U);
+    ASSERT_EQ(st3.errors.size(), 1U);
+    mgr3->shutdown();
+}
+
 MARMEL_TEST_MAIN()

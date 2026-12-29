@@ -426,6 +426,13 @@ std::pair<std::string, bool> handle_mcp_tool_call(const ArchiveManager& manager,
                         msg += ", " + std::to_string(vec_count) + " semantic vectors generated";
                     }
                 } catch (const ZimSearchError& e) {
+                    if (e.kind() == ErrorKind::Embedding &&
+                        e.detail().find("No semantic embedding endpoint configured") !=
+                            std::string::npos) {
+                        msg += ". Semantic vector indexing is not configured in this runtime: " +
+                               e.detail() + " ; the BM25 index above remains usable";
+                        return {msg, true};
+                    }
                     msg += ", " + semantic_failure_note(e);
                 } catch (const std::exception& e) {
                     msg += std::string(", semantic vectors: NOT generated (") + e.what() +

@@ -414,9 +414,6 @@ types::ChatRequest build_request(const std::vector<types::Message>& messages,
     req.reasoning_effort = normalized_reasoning_effort(cfg.reasoning_effort);
     req.tools = std::move(effective_tools);
 
-    if (cfg.recovery) {
-        return apply_recovery(req, RecoveryAdjustment{});
-    }
     return req;
 }
 
@@ -432,11 +429,11 @@ ChatResult chat_client_turn(const ChatClient& client,
     bool recovery = cfg.recovery;
 
     while (true) {
-        StreamConfig turn_cfg = cfg;
-        turn_cfg.recovery = recovery;
-        recovery = false;
-
-        types::ChatRequest req = build_request(transcript, turn_cfg, tools);
+        types::ChatRequest req = build_request(transcript, cfg, tools);
+        if (recovery) {
+            req = apply_recovery(req, RecoveryAdjustment{});
+            recovery = false;
+        }
 
         const std::size_t max_tokens = std::max<std::size_t>(cfg.max_stream_tokens, 256);
         const std::size_t max_thinking_tokens = std::max<std::size_t>(cfg.max_thinking_tokens, 256);

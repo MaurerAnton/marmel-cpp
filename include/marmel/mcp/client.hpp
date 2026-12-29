@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -73,14 +74,18 @@ std::optional<McpNameError> validate_composed_registration(std::string_view serv
 
 class StdioMcpConnection : public JsonRpcTransport {
 public:
-    static std::unique_ptr<StdioMcpConnection> spawn(std::string_view server_name,
-                                                     const McpServerConfig& cfg,
-                                                     std::string* err_out = nullptr);
+    static std::unique_ptr<StdioMcpConnection> spawn(
+        std::string_view server_name,
+        const McpServerConfig& cfg,
+        std::string* err_out = nullptr,
+        std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
-    static std::unique_ptr<StdioMcpConnection> spawn_with(std::string_view server_name,
-                                                          const McpServerConfig& cfg,
-                                                          std::chrono::milliseconds request_timeout,
-                                                          std::string* err_out = nullptr);
+    static std::unique_ptr<StdioMcpConnection> spawn_with(
+        std::string_view server_name,
+        const McpServerConfig& cfg,
+        std::chrono::milliseconds request_timeout,
+        std::string* err_out = nullptr,
+        std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
     ~StdioMcpConnection() override;
     StdioMcpConnection(const StdioMcpConnection&) = delete;
@@ -103,7 +108,9 @@ public:
     std::chrono::milliseconds request_timeout() const noexcept { return request_timeout_; }
 
 private:
-    StdioMcpConnection(std::string server_name, std::chrono::milliseconds request_timeout);
+    StdioMcpConnection(std::string server_name,
+                       std::chrono::milliseconds request_timeout,
+                       std::shared_ptr<std::atomic<bool>> cancel_flag = nullptr);
 
     std::string server_name_;
     int child_pid_ = -1;
@@ -117,6 +124,7 @@ private:
     std::atomic<bool> stop_stderr_{false};
     std::thread stderr_thread_;
     std::optional<std::string> instructions_;
+    std::shared_ptr<std::atomic<bool>> cancel_flag_;
 };
 
 // ── Unified MCP Client & Mock Client ───────────────────────────────────────
@@ -220,14 +228,42 @@ public:
     void shutdown();
 
 private:
+    struct BootControl {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
+        bool done = false;
+    };
+
     void start_reaper();
-    void boot_servers_impl(const std::map<std::string, McpServerConfig>& servers);
+    struct PerServerBootRes {
+        std::string name;
+        bool skipped = false;
+        std::shared_ptr<ServerSlot> slot;
+        std::vector<McpTool> tools;
+        std::optional<std::string> instructions;
+        std::string error;
+    };
+    static std::vector<PerServerBootRes> run_server_boots(
+        const std::map<std::string, McpServerConfig>& servers,
+        std::shared_ptr<std::atomic<bool>> cancel_flag);
+    void apply_boot_results(std::vector<PerServerBootRes> results,
+                            const std::shared_ptr<std::atomic<bool>>& cancel_flag);
+    void boot_servers_impl(const std::map<std::string, McpServerConfig>& servers,
+                           std::shared_ptr<std::atomic<bool>> cancel_flag);
+    static void boot_servers_async_entry(std::weak_ptr<McpManager> weak_mgr,
+                                         std::shared_ptr<BootControl> ctrl,
+                                         std::map<std::string, McpServerConfig> servers);
 
     mutable std::mutex mu_;
+    mutable std::condition_variable boot_wait_cv_;
     std::map<std::string, std::shared_ptr<ServerSlot>> slots_;
     std::map<std::string, McpTool> tools_; // keyed by qualified_name
     std::map<std::string, std::string> instructions_;
     McpBootStatus status_;
+    std::shared_ptr<BootControl> boot_ctrl_ = std::make_shared<BootControl>();
+    std::mutex reaper_mu_;
+    std::condition_variable reaper_cv_;
     std::atomic<bool> stop_reaper_{false};
     std::thread reaper_thread_;
     std::thread boot_thread_;

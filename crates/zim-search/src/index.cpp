@@ -740,7 +740,9 @@ std::shared_ptr<Embedder> default_embedder() {
         }
         return std::make_shared<HttpEmbedder>(endpoint, model, dim);
     }
-    return std::make_shared<MockEmbedder>(384);
+    throw ZimSearchError(
+        ErrorKind::Embedding,
+        "No semantic embedding endpoint configured (set ZIM_EMBED_ENDPOINT, or pass --mock-embedder for offline testing)");
 }
 
 // ============================================================================
