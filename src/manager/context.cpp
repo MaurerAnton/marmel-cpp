@@ -549,7 +549,7 @@ CompactionOutcome ContextEngine::compact_now() {
     const std::size_t initial_msgs = messages_.size();
     const std::size_t target = compaction_target(max_context_tokens_);
 
-    const std::size_t prefix_end = std::min(pinned_prefix_end(messages_), messages_.size());
+    const std::size_t prefix_end = std::min(marmel::manager::pinned_prefix_end(messages_), messages_.size());
     const std::vector<types::Message> prefix_vec(messages_.begin(),
                                                  messages_.begin() + static_cast<std::ptrdiff_t>(prefix_end));
     const std::size_t pinned_tokens = count_tokens(prefix_vec);
@@ -606,7 +606,7 @@ CompactionOutcome ContextEngine::compact_now() {
 
     bool unreachable = false;
     while (count_tokens(repaired) > target) {
-        const std::size_t pinned = std::min(pinned_prefix_end(repaired), repaired.size());
+        const std::size_t pinned = std::min(marmel::manager::pinned_prefix_end(repaired), repaired.size());
         if (repaired.size() <= pinned) {
             unreachable = true;
             break;

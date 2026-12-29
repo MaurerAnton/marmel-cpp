@@ -801,7 +801,7 @@ ArchiveMetadata ZimArchive::metadata() const {
     m.date = get_metadata_string("Date").value_or("");
     m.description = get_metadata_string("Description").value_or("");
     auto lang = get_metadata_string("Language");
-    m.language = lang.empty() ? "unknown" : *lang;
+    m.language = (!lang.has_value() || lang->empty()) ? "unknown" : *lang;
     m.tags = get_metadata_string("Tags").value_or("");
     m.total_entries = impl_->article_count;
     m.has_illustration = get_illustration().has_value();
@@ -1514,3 +1514,5 @@ void ZimWriter::write(const std::filesystem::path& path,
         throw ZimSearchError(ErrorKind::Io, "Failed to finalize ZIM file '" + path.string() + "'");
     }
 }
+
+} // namespace zim_search

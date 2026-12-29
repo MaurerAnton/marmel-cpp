@@ -64,13 +64,13 @@ notice::WorkerRoutingIdentity routing_identity_for(const StreamIdentity& id) {
     if (id.agent_name.has_value()) {
         std::string_view trimmed = text_util::trim(*id.agent_name);
         if (!trimmed.empty()) {
-            ident.agent_name = text_util::to_ascii_lowercase(trimmed);
+            ident.agent_name = text_util::to_ascii_lower(trimmed);
         }
     }
     if (id.task_id.has_value()) {
         std::string_view clean = task_id::normalize_task_id_ref(*id.task_id);
         if (!clean.empty()) {
-            ident.task_id = text_util::to_ascii_lowercase(clean);
+            ident.task_id = text_util::to_ascii_lower(clean);
         }
     }
     return ident;
@@ -82,10 +82,10 @@ bool StreamIdentity::matches(std::optional<std::string_view> target_agent,
                              std::string_view target_tool_call_id) const {
     const auto ident = routing_identity_for(*this);
     const std::string clean_tid =
-        text_util::to_ascii_lowercase(task_id::normalize_task_id_ref(target_tool_call_id));
+        text_util::to_ascii_lower(task_id::normalize_task_id_ref(target_tool_call_id));
     const std::string clean_agent =
         target_agent.has_value()
-            ? text_util::to_ascii_lowercase(task_id::normalize_task_id_ref(*target_agent))
+            ? text_util::to_ascii_lower(task_id::normalize_task_id_ref(*target_agent))
             : std::string{};
 
     if (clean_tid.empty() && clean_agent.empty()) {

@@ -581,10 +581,10 @@ public:
 
     std::vector<ManagedArchiveInfo> list_archives() const;
 
-    size_t build_tantivy_for_archive(std::string_view identifier, bool force);
+    size_t build_tantivy_for_archive(std::string_view identifier, bool force) const;
     size_t populate_tantivy_semantic_for_archive(std::string_view identifier,
                                                  bool force,
-                                                 const SemanticOptions& opts);
+                                                 const SemanticOptions& opts) const;
     bool semantic_in_scope(std::string_view identifier, const SemanticScope& scope) const;
     size_t build_index(std::string_view identifier, bool semantic, const SemanticOptions& opts);
     size_t ensure_all_indexed(const SemanticScope& scope, const SemanticOptions& opts);

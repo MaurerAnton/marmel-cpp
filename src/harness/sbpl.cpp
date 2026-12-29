@@ -96,7 +96,7 @@ inline constexpr std::array<DeviceExtraRule, 5> MACOS_DEVICE_EXTRA = {{
     {"file-read*", "literal", "/dev/stderr"},
 }};
 
-inline constexpr std::array<std::string_view, 5> SECTION_POLICY_COMMENT = {
+inline constexpr std::array<std::string_view, 6> SECTION_POLICY_COMMENT = {
     "; --- 1. The shared policy allow-list (sandbox::policy_paths), in policy order and with",
     ";     the grant that list states: file-read* + file-write* for a read-write entry and",
     ";     file-read* for a read-only one. Entries that only exist on a Linux host (`/lib64`,",

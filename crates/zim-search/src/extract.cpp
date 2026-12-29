@@ -42,16 +42,6 @@ std::string ascii_lower_string(std::string_view s) {
     return out;
 }
 
-bool starts_with_ci(std::string_view haystack, std::string_view needle) {
-    if (needle.size() > haystack.size()) return false;
-    for (size_t i = 0; i < needle.size(); ++i) {
-        if (ascii_lower(haystack[i]) != ascii_lower(needle[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool equals_ci(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {

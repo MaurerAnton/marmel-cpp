@@ -87,10 +87,6 @@ bool ends_with(std::string_view s, std::string_view suffix) noexcept {
            s.substr(s.size() - suffix.size()) == suffix;
 }
 
-bool starts_with(std::string_view s, std::string_view prefix) noexcept {
-    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
-}
-
 std::string to_lower_ascii(std::string_view s) {
     std::string out;
     out.reserve(s.size());

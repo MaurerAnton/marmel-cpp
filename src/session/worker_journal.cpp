@@ -708,7 +708,7 @@ void clear_worker_journal_registry_for_test() {
 // ---------------------------------------------------------------------------
 
 void mirror_append(manager::ContextEngine& engine,
-                   const WorkerJournal* journal,
+                   WorkerJournal* journal,
                    types::Message msg) {
     if (journal) {
         journal->mirrored_append(msg);
@@ -717,7 +717,7 @@ void mirror_append(manager::ContextEngine& engine,
 }
 
 void mirror_replace_last(manager::ContextEngine& engine,
-                         const WorkerJournal* journal,
+                         WorkerJournal* journal,
                          types::Message msg) {
     if (journal) {
         journal->mirrored_replace_last(msg);
@@ -725,7 +725,7 @@ void mirror_replace_last(manager::ContextEngine& engine,
     engine.replace_last(std::move(msg));
 }
 
-void mirror_collapse(const manager::ContextEngine& engine, const WorkerJournal* journal) {
+void mirror_collapse(const manager::ContextEngine& engine, WorkerJournal* journal) {
     if (journal) {
         journal->mirrored_collapse(engine.messages());
     }
@@ -861,10 +861,10 @@ WorkerRestoreReport install_restored_workers(const std::vector<WorkerSection>& w
     WorkerRestoreReport report;
 
     // Step 1 — floors first via fetch_max.
-    const std::uint64_t previous_worker_ids =
-        orchestrator::seed_worker_id_floor(floors.worker_id_seq_floor);
-    const std::uint64_t previous_completed =
-        orchestrator::seed_completed_seq_floor(floors.completed_seq_floor);
+    const std::uint64_t previous_worker_ids = orchestrator::worker_id_floor();
+    orchestrator::seed_worker_id_floor(floors.worker_id_seq_floor);
+    const std::uint64_t previous_completed = orchestrator::completed_seq_floor();
+    orchestrator::seed_completed_seq_floor(floors.completed_seq_floor);
     const std::uint64_t previous_notices =
         orchestrator::notice::seed_notice_id_floor(floors.notice_id_floor);
 

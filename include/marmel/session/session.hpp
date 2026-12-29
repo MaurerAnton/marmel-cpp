@@ -682,9 +682,9 @@ std::size_t registry_len();
 std::shared_ptr<WorkerJournal> unregister_worker_journal(std::string_view worker_key);
 void clear_worker_journal_registry_for_test();
 
-void mirror_append(manager::ContextEngine& engine, const WorkerJournal* journal, types::Message msg);
-void mirror_replace_last(manager::ContextEngine& engine, const WorkerJournal* journal, types::Message msg);
-void mirror_collapse(const manager::ContextEngine& engine, const WorkerJournal* journal);
+void mirror_append(manager::ContextEngine& engine, WorkerJournal* journal, types::Message msg);
+void mirror_replace_last(manager::ContextEngine& engine, WorkerJournal* journal, types::Message msg);
+void mirror_collapse(const manager::ContextEngine& engine, WorkerJournal* journal);
 void mirror_append_here(manager::ContextEngine& engine, types::Message msg);
 void mirror_replace_last_here(manager::ContextEngine& engine, types::Message msg);
 void mirror_collapse_here(const manager::ContextEngine& engine);

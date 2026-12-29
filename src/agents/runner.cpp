@@ -121,7 +121,7 @@ std::optional<std::string> read_skip_record(const std::filesystem::path& prompts
                                             std::string_view task_id) {
     auto validated = task_id::validate_task_id(task_id);
     if (!validated.is_ok()) return std::nullopt;
-    std::filesystem::path skip_path = prompts_dir / (*validated.id + "-validation-skip.md");
+    std::filesystem::path skip_path = prompts_dir / (std::string(*validated.ok) + "-validation-skip.md");
     std::ifstream ifs(skip_path);
     if (!ifs) return std::nullopt;
     std::ostringstream oss;
@@ -728,9 +728,10 @@ std::string run_specialist_live(Agent agent,
 
     // Build enhanced specialist system prompt
     std::string enhanced_sys = ctx.role_system_prompt;
-    if (enhanced_sys.find(prompts::TOOL_REASONING_GUIDANCE) == std::string::npos) {
+    const std::string_view tool_guidance = prompts::tool_reasoning_guidance();
+    if (enhanced_sys.find(tool_guidance) == std::string::npos) {
         enhanced_sys.append("\n\n");
-        enhanced_sys.append(prompts::TOOL_REASONING_GUIDANCE);
+        enhanced_sys.append(tool_guidance);
     }
     enhanced_sys.append("\n\n");
     enhanced_sys.append(prompts::format_environment_block());

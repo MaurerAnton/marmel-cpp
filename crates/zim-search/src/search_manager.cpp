@@ -167,15 +167,6 @@ void emit_vector_mode_fallback_notice(const char* requested, bool embedder_avail
               << "); falling back to BM25 lexical search.\n";
 }
 
-std::shared_ptr<Embedder> load_builtin_embedder_graceful(std::string* err_out = nullptr) {
-    try {
-        return default_embedder();
-    } catch (const std::exception& e) {
-        if (err_out) *err_out = e.what();
-        return nullptr;
-    }
-}
-
 }  // namespace
 
 // ============================================================================
@@ -571,16 +562,16 @@ struct ArchiveManager::Impl {
     std::filesystem::path index_dir;
 
     mutable std::mutex embedder_mu;
-    std::shared_ptr<Embedder> embedder;
+    mutable std::shared_ptr<Embedder> embedder;
 
     mutable std::mutex archives_mu;
-    std::unordered_map<std::string, std::pair<int64_t, std::shared_ptr<ZimArchive>>> cached_archives;
+    mutable std::unordered_map<std::string, std::pair<int64_t, std::shared_ptr<ZimArchive>>> cached_archives;
 
     mutable std::mutex engines_mu;
-    std::unordered_map<std::string, std::pair<int64_t, std::shared_ptr<SearchEngine>>> cached_engines;
+    mutable std::unordered_map<std::string, std::pair<int64_t, std::shared_ptr<SearchEngine>>> cached_engines;
 
     mutable std::mutex info_mu;
-    std::unordered_map<std::string, std::tuple<int64_t, int64_t, ManagedArchiveInfo>> cached_info;
+    mutable std::unordered_map<std::string, std::tuple<int64_t, int64_t, ManagedArchiveInfo>> cached_info;
 
     std::shared_ptr<Embedder> get_or_init_embedder() const {
         std::lock_guard<std::mutex> lock(embedder_mu);
@@ -817,7 +808,7 @@ std::shared_ptr<ZimArchive> ArchiveManager::get_archive(std::string_view identif
     return archive;
 }
 
-size_t ArchiveManager::build_tantivy_for_archive(std::string_view identifier, bool force) {
+size_t ArchiveManager::build_tantivy_for_archive(std::string_view identifier, bool force) const {
     std::filesystem::path path = resolve_archive_path(identifier);
     std::string filename = path.filename().string();
     std::filesystem::path tantivy_dir = tantivy_path_for(filename);
@@ -843,7 +834,7 @@ size_t ArchiveManager::build_tantivy_for_archive(std::string_view identifier, bo
 
 size_t ArchiveManager::populate_tantivy_semantic_for_archive(std::string_view identifier,
                                                              bool force,
-                                                             const SemanticOptions& opts) {
+                                                             const SemanticOptions& opts) const {
     std::filesystem::path path = resolve_archive_path(identifier);
     std::string filename = path.filename().string();
     std::filesystem::path tantivy_dir = tantivy_path_for(filename);

@@ -6,6 +6,7 @@
 #include "marmel/ui/tui/formatting.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <deque>
@@ -658,8 +659,8 @@ std::vector<LineSegment> parse_line_segments(std::string_view line, bool& in_thi
         if (in_think) {
             std::size_t best_idx = std::string_view::npos;
             std::size_t best_len = 0;
-            for (auto [tag, len] : std::pair<std::string_view, std::size_t>{
-                     {"</think>", 8}, {"</thought>", 10}}) {
+            for (const auto& [tag, len] : std::array<std::pair<std::string_view, std::size_t>, 2>{{
+                     {"</think>", 8}, {"</thought>", 10}}}) {
                 const std::size_t idx = line.substr(cursor).find(tag);
                 if (idx != std::string_view::npos) {
                     const std::size_t abs = cursor + idx;
@@ -686,8 +687,8 @@ std::vector<LineSegment> parse_line_segments(std::string_view line, bool& in_thi
         } else {
             std::size_t best_idx = std::string_view::npos;
             std::size_t best_len = 0;
-            for (auto [tag, len] : std::pair<std::string_view, std::size_t>{
-                     {"<think>", 7}, {"<thought>", 9}}) {
+            for (const auto& [tag, len] : std::array<std::pair<std::string_view, std::size_t>, 2>{{
+                     {"<think>", 7}, {"<thought>", 9}}}) {
                 const std::size_t idx = line.substr(cursor).find(tag);
                 if (idx != std::string_view::npos) {
                     const std::size_t abs = cursor + idx;

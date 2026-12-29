@@ -117,7 +117,7 @@ url = "http://b:8000/v1"
     ASSERT_EQ(parsed["orchestration"]["concurrency"]["http://127.0.0.1:8080/v1"].as_u64(), 2ULL);
     ASSERT_EQ(parsed["mcp"]["kiwix"]["env"]["MODE"].as_string(), "fast");
     ASSERT_EQ(parsed["backends"].as_array().size(), 2U);
-    ASSERT_EQ(parsed["backends"].at(1)["url"].as_string(), "http://b:8000/v1");
+    ASSERT_EQ(parsed["backends"].at(1).at("url").as_string(), "http://b:8000/v1");
 
     // Duplicate key rejected
     ASSERT_THROWS(toml::parse("a = 1\na = 2\n"), toml::TomlParseError);

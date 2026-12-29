@@ -164,7 +164,7 @@ public:
 
 private:
     Renderer* renderer_ = nullptr;
-    const config::Config* cfg_ = nullptr;
+    [[maybe_unused]] const config::Config* cfg_ = nullptr;
     std::shared_ptr<llm::ChatClient> client_;
     std::shared_ptr<orchestrator::OrchestratorManager> orchestrator_;
     std::vector<SubagentDetail>* subagents_ = nullptr;

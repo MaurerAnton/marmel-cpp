@@ -1217,9 +1217,9 @@ struct Bm25Index::Impl {
             });
         }
 
-        std::sort(hits.begin(), hits.end(), [](const Bm25Hit& a, const Bm25Hit& b) {
-            if (a.score != b.score) return a.score > b.score;
-            return a.chunk_id < b.chunk_id;
+        std::sort(hits.begin(), hits.end(), [](const Bm25Hit& lhs, const Bm25Hit& rhs) {
+            if (lhs.score != rhs.score) return lhs.score > rhs.score;
+            return lhs.chunk_id < rhs.chunk_id;
         });
         if (hits.size() > limit) hits.resize(limit);
         return hits;

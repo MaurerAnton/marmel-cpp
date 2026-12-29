@@ -316,7 +316,7 @@ std::string read_truncation_footer(std::uint64_t file_bytes,
 
 std::string staging_stem(const std::filesystem::path& target) {
     std::string raw = target.filename().string();
-    std::string clipped = text_util::truncate_chars(raw, STAGING_NAME_MAX_STEM);
+    std::string clipped(text_util::truncate_chars(raw, STAGING_NAME_MAX_STEM));
     for (char& c : clipped) {
         if (c == '/' || c == '\\' || c == '\0') {
             c = '_';
@@ -428,7 +428,7 @@ std::optional<std::filesystem::path> resolve_safe_path(std::string_view raw_path
     }
 
     std::error_code tmp_ec;
-    std::filesystem::path sys_tmp = std::filesystem::temp_dir_path(tmp_ec);
+    std::filesystem::path sys_tmp = std::filesystem::temp_directory_path(tmp_ec);
     std::optional<std::filesystem::path> canonical_temp;
     if (!tmp_ec && !sys_tmp.empty()) {
         canonical_temp = canonical_existing_prefix(sys_tmp);
@@ -562,7 +562,7 @@ std::optional<std::string_view> str_arg(const Json& args,
                                         std::string_view tool_name,
                                         ToolError* err_out) {
     auto try_key = [&](std::string_view k) -> std::optional<std::string_view> {
-        if (const Json* v = args.get(k); v && v->is_string()) {
+        if (const Json* v = args.get(std::string(k)); v && v->is_string()) {
             return std::string_view(v->as_string());
         }
         return std::nullopt;
@@ -661,7 +661,7 @@ std::optional<std::size_t> usize_arg(const Json& args,
                                      std::size_t default_val,
                                      std::string_view tool_name,
                                      ToolError* err_out) {
-    const Json* v = args.get(key);
+    const Json* v = args.get(std::string(key));
     if (!v || v->is_null()) {
         return default_val;
     }
@@ -848,7 +848,7 @@ DispatchOutcome replace(const Json& args) {
         if (!compiled_regex.has_value()) {
             return {ToolResult::err("Invalid regex: " + re_err), std::nullopt};
         }
-    } else if (args.contains("expected_matches") && !args["expected_matches"].is_null()) {
+    } else if (const Json* em = args.get("expected_matches"); em && !em->is_null()) {
         return {ToolResult::err("expected_matches is only supported in regex mode"), std::nullopt};
     }
 

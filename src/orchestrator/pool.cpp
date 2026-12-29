@@ -137,9 +137,9 @@ bool is_internal_reserve_class(CallClass c) noexcept {
 std::string CallContext::describe() const {
     std::string out(call_class_label(call_class));
     if (agent.has_value() && task_id.has_value()) {
-        out += " " + *agent + " [" + *task_id + "]";
+        out += " " + std::string(agents::agent_as_str(*agent)) + " [" + *task_id + "]";
     } else if (agent.has_value()) {
-        out += " " + *agent;
+        out += " " + std::string(agents::agent_as_str(*agent));
     } else if (task_id.has_value()) {
         out += " [" + *task_id + "]";
     }
@@ -147,10 +147,14 @@ std::string CallContext::describe() const {
 }
 
 std::optional<std::pair<std::string, std::optional<std::string>>> CallContext::delegation_owner() const {
-    if (!agent.has_value() || agent->empty() || *agent == "manager") {
+    if (!agent.has_value()) {
         return std::nullopt;
     }
-    return std::make_pair(*agent, task_id);
+    std::string name(agents::agent_as_str(*agent));
+    if (name.empty() || name == "manager") {
+        return std::nullopt;
+    }
+    return std::make_pair(std::move(name), task_id);
 }
 
 std::optional<CallContext> current_call_context() {

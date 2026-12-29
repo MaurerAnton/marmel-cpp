@@ -10,10 +10,7 @@
 #include "marmel/async_util.hpp"
 #include "marmel/harness/common.hpp"
 #include "marmel/json.hpp"
-
-namespace marmel::manager {
-class Plan;
-} // namespace marmel::manager
+#include "marmel/manager/phase.hpp"
 
 namespace marmel::harness::plan {
 

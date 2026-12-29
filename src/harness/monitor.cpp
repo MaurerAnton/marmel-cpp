@@ -102,7 +102,7 @@ bool is_code_line(std::string_view s) {
         ++word_end;
     }
     std::string_view first_word = t.substr(0, word_end);
-    static constexpr std::array<std::string_view, 50> kKeywords = {
+    static constexpr std::array<std::string_view, 51> kKeywords = {
         "fn", "pub", "let", "mut", "const", "static", "struct", "enum", "impl", "trait",
         "type", "use", "mod", "return", "if", "else", "match", "for", "while", "loop",
         "break", "continue", "def", "class", "import", "from", "var", "val", "function",

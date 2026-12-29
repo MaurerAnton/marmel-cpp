@@ -176,24 +176,24 @@ std::vector<std::uint16_t> solve_constraints(std::uint16_t total,
             // If still remaining space (e.g. all constraints fixed but total larger), expand last Percentage/Length proportionally or leave at Start.
             if (used < tot) {
                 // Expand growable or last element (Legacy/Start flex fills contiguous area).
-                std::size_t rem = tot - used;
-                for (std::size_t i = 0; i < n && rem > 0; ++i) {
+                std::size_t tail_rem = tot - used;
+                for (std::size_t i = 0; i < n && tail_rem > 0; ++i) {
                     if (!is_fixed[i] && sizes[i] < max_s[i]) {
-                        const std::size_t cap = std::min(max_s[i] - sizes[i], rem);
+                        const std::size_t cap = std::min(max_s[i] - sizes[i], tail_rem);
                         sizes[i] = static_cast<std::uint16_t>(sizes[i] + cap);
-                        rem -= cap;
+                        tail_rem -= cap;
                         used += cap;
                     }
                 }
-                if (rem > 0 && !is_fixed.empty()) {
+                if (tail_rem > 0 && !is_fixed.empty()) {
                     // Add remainder to the last flexible / percentage element.
-                    for (std::size_t i = n; i > 0 && rem > 0; --i) {
+                    for (std::size_t i = n; i > 0 && tail_rem > 0; --i) {
                         const std::size_t idx = i - 1;
                         if (constraints[idx].kind == ConstraintKind::Percentage ||
                             constraints[idx].kind == ConstraintKind::Min) {
-                            sizes[idx] = static_cast<std::uint16_t>(sizes[idx] + rem);
-                            used += rem;
-                            rem = 0;
+                            sizes[idx] = static_cast<std::uint16_t>(sizes[idx] + tail_rem);
+                            used += tail_rem;
+                            tail_rem = 0;
                         }
                     }
                 }

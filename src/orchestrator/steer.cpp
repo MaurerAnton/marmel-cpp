@@ -198,16 +198,16 @@ std::string_view steer_subtask_action_str(SteerSubtaskAction action) noexcept {
 
 Json SteerSubtaskDecision::to_json() const {
     Json obj = Json::object();
-    obj.set("tool_call_id", Json(tool_call_id));
-    obj.set("action", Json(action));
-    if (message.has_value()) obj.set("message", Json(*message));
-    if (agent_name.has_value()) obj.set("agent_name", Json(*agent_name));
-    if (prompt.has_value()) obj.set("prompt", Json(*prompt));
+    obj["tool_call_id"] = Json(tool_call_id);
+    obj["action"] = Json(action);
+    if (message.has_value()) obj["message"] = Json(*message);
+    if (agent_name.has_value()) obj["agent_name"] = Json(*agent_name);
+    if (prompt.has_value()) obj["prompt"] = Json(*prompt);
     if (sleep_seconds.has_value()) {
-        obj.set("sleep_seconds", Json(static_cast<std::int64_t>(*sleep_seconds)));
+        obj["sleep_seconds"] = Json(static_cast<std::int64_t>(*sleep_seconds));
     }
     if (share_with_orchestrator.has_value()) {
-        obj.set("share_with_orchestrator", Json(*share_with_orchestrator));
+        obj["share_with_orchestrator"] = Json(*share_with_orchestrator);
     }
     return obj;
 }
@@ -243,24 +243,24 @@ SteerSubtaskDecision SteerSubtaskDecision::from_json(const Json& j) {
 
 Json SteerDecision::to_json() const {
     Json obj = Json::object();
-    obj.set("decision", Json(decision));
-    if (response.has_value()) obj.set("response", Json(*response));
-    else obj.set("response", Json::null());
-    if (tier.has_value()) obj.set("tier", Json(*tier));
-    if (model.has_value()) obj.set("model", Json(*model));
+    obj["decision"] = Json(decision);
+    if (response.has_value()) obj["response"] = Json(*response);
+    else obj["response"] = Json(nullptr);
+    if (tier.has_value()) obj["tier"] = Json(*tier);
+    if (model.has_value()) obj["model"] = Json(*model);
     Json subs = Json::array();
     for (const auto& s : subtasks) {
-        subs.push(s.to_json());
+        subs.push_back(s.to_json());
     }
-    obj.set("subtasks", std::move(subs));
+    obj["subtasks"] = std::move(subs);
     if (sleep_seconds.has_value()) {
-        obj.set("sleep_seconds", Json(static_cast<std::int64_t>(*sleep_seconds)));
+        obj["sleep_seconds"] = Json(static_cast<std::int64_t>(*sleep_seconds));
     }
     if (share_with_orchestrator.has_value()) {
-        obj.set("share_with_orchestrator", Json(*share_with_orchestrator));
+        obj["share_with_orchestrator"] = Json(*share_with_orchestrator);
     }
     if (orchestrator_note.has_value()) {
-        obj.set("orchestrator_note", Json(*orchestrator_note));
+        obj["orchestrator_note"] = Json(*orchestrator_note);
     }
     return obj;
 }
@@ -271,11 +271,11 @@ std::optional<SteerDecision> SteerDecision::parse(std::string_view raw_in) {
         return std::nullopt;
     }
 
-    auto demuxed = llm::thinking::demux_stream(raw);
-    if (!text_util::trim(demuxed.content).empty()) {
-        raw = std::string(text_util::trim(demuxed.content));
-    } else if (!text_util::trim(demuxed.thinking).empty()) {
-        raw = std::string(text_util::trim(demuxed.thinking));
+    auto demuxed = llm::demux_stream(raw);
+    if (!text_util::trim(demuxed.content()).empty()) {
+        raw = std::string(text_util::trim(demuxed.content()));
+    } else if (!text_util::trim(demuxed.thinking()).empty()) {
+        raw = std::string(text_util::trim(demuxed.thinking()));
     }
 
     std::string_view candidate = raw;
@@ -554,7 +554,7 @@ SteerOutcome arbitrate_steer_context_stream(
     req.stream = true;
     req.enable_thinking = false;
 
-    llm::thinking::ThinkingDemuxer demux;
+    llm::ThinkingDemuxer demux;
     StreamingResponseExtractor extractor;
     bool did_stream_response = false;
     std::string raw_stream_accum;
@@ -569,8 +569,8 @@ SteerOutcome arbitrate_steer_context_stream(
             req,
             [&](std::string_view chunk) -> bool {
                 raw_stream_accum.append(chunk.data(), chunk.size());
-                demux.push_delta(chunk, [&](llm::thinking::DeltaKind kind, std::string_view piece) {
-                    if (kind == llm::thinking::DeltaKind::Content) {
+                demux.push_delta(chunk, [&](llm::DeltaKind kind, std::string_view piece) {
+                    if (kind == llm::DeltaKind::Content) {
                         std::string delta = extractor.feed(piece);
                         if (!delta.empty()) {
                             did_stream_response = true;
@@ -597,8 +597,8 @@ SteerOutcome arbitrate_steer_context_stream(
         };
     }
 
-    demux.finish_delta([&](llm::thinking::DeltaKind kind, std::string_view piece) {
-        if (kind == llm::thinking::DeltaKind::Content) {
+    demux.finish_delta([&](llm::DeltaKind kind, std::string_view piece) {
+        if (kind == llm::DeltaKind::Content) {
             std::string delta = extractor.feed(piece);
             if (!delta.empty()) {
                 did_stream_response = true;

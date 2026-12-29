@@ -457,7 +457,7 @@ std::string normalize_tool_name(std::string_view name) {
 }
 
 bool is_builtin_tool_name(std::string_view name) {
-    for (std::string_view b : tool_names::BUILTIN_TOOL_NAME_TABLE) {
+    for (std::string_view b : tool_names::CANONICAL_TOOL_NAMES) {
         if (b == name) return true;
     }
     return false;

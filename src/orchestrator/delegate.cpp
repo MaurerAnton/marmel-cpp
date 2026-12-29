@@ -257,7 +257,7 @@ DelegationResult OrchestratorManager::delegate(
     }
 
     async::CancelToken child_token =
-        cancel ? cancel->child() : global_cancellation_token().child();
+        cancel ? cancel->child_token() : global_cancellation_token().child_token();
 
     if (!blueprint.has_value()) {
         auto catalog = agents::Catalog::discover(ws_root);

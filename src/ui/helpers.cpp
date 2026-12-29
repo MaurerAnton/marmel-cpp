@@ -21,6 +21,7 @@
 #include "marmel/agents/catalog.hpp"
 #include "marmel/agents/roles.hpp"
 #include "marmel/config.hpp"
+#include "marmel/harness/harness.hpp"
 #include "marmel/harness/workspace.hpp"
 #include "marmel/markers.hpp"
 #include "marmel/orchestrator/bus.hpp"

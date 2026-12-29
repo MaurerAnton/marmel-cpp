@@ -128,16 +128,6 @@ std::string sleep_stop_reason_text(SleepStop stop,
     return {};
 }
 
-std::vector<std::string> posted_notices_ids(const std::vector<ForwardOutcome>& outcomes) {
-    std::vector<std::string> out;
-    for (const auto& o : outcomes) {
-        if (o.forwarded) {
-            out.push_back(o.target);
-        }
-    }
-    return out;
-}
-
 std::vector<std::pair<std::string, std::string>> posted_notices_pairs(
     const std::vector<ForwardOutcome>& outcomes) {
     std::vector<std::pair<std::string, std::string>> out;

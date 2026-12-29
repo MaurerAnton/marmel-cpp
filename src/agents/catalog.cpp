@@ -51,12 +51,12 @@ std::optional<std::string> read_text_file(const std::filesystem::path& path) {
     return oss.str();
 }
 
-bool is_regular_file(const std::filesystem::path& path) {
+bool path_is_regular_file(const std::filesystem::path& path) {
     std::error_code ec;
     return std::filesystem::is_regular_file(path, ec);
 }
 
-bool is_directory(const std::filesystem::path& path) {
+bool path_is_directory(const std::filesystem::path& path) {
     std::error_code ec;
     return std::filesystem::is_directory(path, ec);
 }
@@ -64,7 +64,7 @@ bool is_directory(const std::filesystem::path& path) {
 std::optional<std::filesystem::path> instruction_file_in(const std::filesystem::path& dir) {
     for (auto name : INSTRUCTION_FILES) {
         auto candidate = dir / std::string(name);
-        if (is_regular_file(candidate)) {
+        if (path_is_regular_file(candidate)) {
             return candidate;
         }
     }
@@ -423,9 +423,9 @@ void load_skills_dir_into(std::map<std::string, Skill>& skills_map,
 
     for (const auto& entry : entries) {
         const auto path = entry.path();
-        if (is_directory(path)) {
+        if (path_is_directory(path)) {
             const auto sub_skill = path / "SKILL.md";
-            if (is_regular_file(sub_skill)) {
+            if (path_is_regular_file(sub_skill)) {
                 if (auto content = read_text_file(sub_skill)) {
                     const std::string id = path.filename().string();
                     Skill skill = parse_skill_markdown_impl(id, *content, source);
@@ -433,7 +433,7 @@ void load_skills_dir_into(std::map<std::string, Skill>& skills_map,
                     skills_map.insert_or_assign(key, std::move(skill));
                 }
             }
-        } else if (is_regular_file(path) && path.extension() == ".md") {
+        } else if (path_is_regular_file(path) && path.extension() == ".md") {
             std::string stem = path.stem().string();
             if (text_util::eq_ignore_ascii_case(stem, "README")) {
                 continue;
@@ -490,22 +490,22 @@ Catalog Catalog::discover(const std::filesystem::path& workspace_root) {
     if (auto home = config::home_dir()) {
         const auto user_marmel = *home / ".marmel";
         const auto user_skills_dir = user_marmel / "skills";
-        if (is_directory(user_skills_dir)) {
+        if (path_is_directory(user_skills_dir)) {
             load_skills_dir_into(cat.skills_, user_skills_dir, SkillSource::Global);
         }
         const auto user_agents_file = user_marmel / std::string(ARCHETYPES_FILE);
-        if (is_regular_file(user_agents_file)) {
+        if (path_is_regular_file(user_agents_file)) {
             load_archetypes_file_into(cat.archetypes_, user_agents_file, SkillSource::Global);
         }
     }
 
     // 2. Project level (<workspace>/skills/ and <workspace>/ARCHETYPES.md)
     const auto project_skills_dir = workspace_root / "skills";
-    if (is_directory(project_skills_dir)) {
+    if (path_is_directory(project_skills_dir)) {
         load_skills_dir_into(cat.skills_, project_skills_dir, SkillSource::Workspace);
     }
     const auto project_agents_file = workspace_root / std::string(ARCHETYPES_FILE);
-    if (is_regular_file(project_agents_file)) {
+    if (path_is_regular_file(project_agents_file)) {
         load_archetypes_file_into(cat.archetypes_, project_agents_file, SkillSource::Workspace);
     }
 
@@ -616,7 +616,7 @@ std::string nested_instructions_for(const std::filesystem::path& workspace_root,
     // If target is an existing directory, walk down to it inclusive; otherwise treat
     // it as a file path and inspect its parent directory.
     std::filesystem::path base_dir = target;
-    if (!is_directory(base_dir)) {
+    if (!path_is_directory(base_dir)) {
         base_dir = target.parent_path();
     }
     if (base_dir.empty()) {

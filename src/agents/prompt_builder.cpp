@@ -797,7 +797,7 @@ bool PromptBuilder::save_blueprint(const std::filesystem::path& prompts_dir,
     const auto dest = prompts_dir / filename;
     const std::string content = serialize_blueprint(bp, stem);
     std::string write_err;
-    if (!write_text_file(dest, content, &write_err)) {
+    if (!write_file_text(dest, content, &write_err)) {
         if (err_out) {
             *err_out = write_err;
         }

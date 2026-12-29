@@ -62,13 +62,6 @@ std::optional<UiRecordKind> kind_from_tag(std::string_view tag) noexcept {
     return std::nullopt;
 }
 
-std::optional<std::string> opt_string_field(const Json& obj, const std::string& key) {
-    const Json* v = obj.get(key);
-    if (!v || v->is_null()) return std::nullopt;
-    if (!v->is_string()) return std::nullopt;
-    return std::string(v->as_string());
-}
-
 bool require_string_field(const Json& obj, const std::string& key, std::string& out) {
     const Json* v = obj.get(key);
     if (!v || !v->is_string()) return false;

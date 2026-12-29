@@ -672,7 +672,7 @@ bool is_think_tag_line(std::string_view raw) {
 
 std::vector<Line> verdict_mark_lines(std::vector<Line> lines) {
     for (auto& line : lines) {
-        const std::string txt = text_util::trim_start(line.plain_text());
+        const std::string txt(text_util::trim_start(line.plain_text()));
         std::optional<std::pair<GlyphInfo, bool>> match; // (glyph, failed style)
         auto leads = [&](std::string_view tok) {
             if (txt.size() < tok.size() || !text_util::eq_ignore_ascii_case(txt.substr(0, tok.size()), tok)) {
@@ -3230,7 +3230,7 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                     const std::string line0 = lines[0];
                     const std::string_view trimmed = text_util::trim_start(line0);
                     const std::size_t lead = line0.size() - trimmed.size();
-                    const std::string rest = trimmed.substr(ctok->size());
+                    const std::string rest(trimmed.substr(ctok->size()));
                     const std::string new_line = line0.substr(0, lead) + *comp + rest;
                     const std::size_t new_col = lead + comp->size();
                     composer_.set_text_and_cursor(new_line + (buf.size() > line0.size() ? buf.substr(line0.size()) : ""), new_col);
@@ -3678,16 +3678,16 @@ std::optional<std::string> TuiRenderer::submit_composer() {
     }
 
     // 1. Destructive commands enter confirm overlay first.
-    if (helpers::submission_is_single_line(line)) {
+    if (ui::submission_is_single_line(line)) {
         const std::string trimmed = std::string(text_util::trim(line));
         const std::string lower = text_util::to_ascii_lower(trimmed);
-        if (helpers::is_reset_command(lower) || lower == "/reset" || lower == "/clear") {
+        if (ui::is_reset_command(lower) || lower == "/reset" || lower == "/clear") {
             show_confirm(ConfirmAction::Reset);
             status_line_ = "Confirm " + trimmed + " — y to run it, n or Esc to keep working.";
             dirty_ = true;
             return std::nullopt;
         }
-        if (helpers::is_abort_command(lower) || lower == "/exit" || lower == "/quit" ||
+        if (ui::is_abort_command(lower) || lower == "/exit" || lower == "/quit" ||
             lower == "/abort" || lower == "/q" || lower == "/stop" || lower == ":q" || lower == ":q!") {
             confirm_action_ = ConfirmAction::Abort;
             confirm_open_ = true;
@@ -3699,7 +3699,7 @@ std::optional<std::string> TuiRenderer::submit_composer() {
     }
 
     // 2. Slash commands answered by TUI itself.
-    if (helpers::submission_is_single_line(line)) {
+    if (ui::submission_is_single_line(line)) {
         const std::string trimmed(text_util::trim(line));
         const auto tok_opt = command_token(trimmed);
         if (tok_opt.has_value()) {
@@ -3827,7 +3827,7 @@ std::optional<std::string> TuiRenderer::submit_composer() {
     tokens_in_ += user_tokens;
     messages_.push_back("User: " + trimmed);
 
-    if (helpers::is_bare_abort_word(line)) {
+    if (ui::is_bare_abort_word(line)) {
         messages_.push_back(
             "[CLI] That is steering text, not a command: a bare stop / cancel / exit / quit / q / abort "
             "never ends the session. Use /exit (or Ctrl+D) for a confirmed quit, or Esc twice to arm abort.");

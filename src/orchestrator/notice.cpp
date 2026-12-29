@@ -241,14 +241,6 @@ void prune_notice_storage_locked(NoticeStorage& st) {
     }
 }
 
-std::string_view strip_terminal_prefix(std::string_view s) noexcept {
-    if (s.size() >= tool_names::TERMINAL_PREFIX.size() &&
-        s.substr(0, tool_names::TERMINAL_PREFIX.size()) == tool_names::TERMINAL_PREFIX) {
-        return s.substr(tool_names::TERMINAL_PREFIX.size());
-    }
-    return s;
-}
-
 notice::WorkerRoutingIdentity worker_routing_identity_impl(std::string_view worker_key) {
     const std::string effective_key = trim_lower(worker_key);
     std::string natural_key = effective_key;
@@ -936,7 +928,7 @@ WorkerReplyEvaluation evaluate_worker_reply(const llm::ChatClient& client,
     std::string full_accum;
     pool::CallContext call_ctx;
     call_ctx.call_class = pool::CallClass::NoticeEval;
-    call_ctx.agent = reply.worker_tag;
+    call_ctx.agent = agents::agent_from_str(reply.worker_tag);
     if (auto prev_ctx = pool::current_call_context(); prev_ctx.has_value()) {
         call_ctx.task_id = prev_ctx->task_id;
     }

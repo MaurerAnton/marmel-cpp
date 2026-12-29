@@ -5,11 +5,11 @@ import sys
 
 
 def raw_literal(text: str) -> str:
-    delim = "MARMEL_PROMPT_EOF"
+    delim = "MARMEL_P"
     i = 0
     while f"){delim}\"" in text:
         i += 1
-        delim = f"MARMEL_PROMPT_EOF_{i}"
+        delim = f"MARMEL_P{i}"
     return f'R"{delim}({text}){delim}"'
 
 

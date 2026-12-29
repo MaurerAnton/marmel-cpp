@@ -1436,7 +1436,7 @@ RunSessionResult run_session_with_bounds_report(
                         ev.task = delegated_task;
                         ev.reason = reason;
                         update_subagent_lifecycle(subagents, ev);
-                        renderer.on_event(Event::delegation(ev));
+                        renderer.on_event(Event::make_delegation(ev));
                         ui_transcript.append(UiRecord::task_failed(tid, reason));
                     } else {
                         if (delegated_task.has_value()) {
@@ -1451,7 +1451,7 @@ RunSessionResult run_session_with_bounds_report(
                         ev.agent = *delegated_agent;
                         ev.task = delegated_task;
                         update_subagent_lifecycle(subagents, ev);
-                        renderer.on_event(Event::delegation(ev));
+                        renderer.on_event(Event::make_delegation(ev));
                         ui_transcript.append(UiRecord::task_completed(tid));
                     }
                     project_subagent_pane(subagents, renderer);
@@ -1527,7 +1527,7 @@ RunSessionResult run_session_with_bounds_report(
                         ev.task = del_task;
                         update_subagent_lifecycle(subagents, ev);
                         renderer.set_subagents(subagents);
-                        renderer.on_event(Event::delegation(ev));
+                        renderer.on_event(Event::make_delegation(ev));
                     } else {
                         const std::string disp = format_tool_call_display(name, args_val);
                         renderer.on_event(Event::tool_call(disp));
@@ -1659,7 +1659,7 @@ RunSessionResult run_session_with_bounds_report(
                         ev.task = del_task;
                         update_subagent_lifecycle(subagents, ev);
                         renderer.set_subagents(subagents);
-                        renderer.on_event(Event::delegation(ev));
+                        renderer.on_event(Event::make_delegation(ev));
                     } else {
                         const std::string disp = format_tool_call_display(name, args_val);
                         renderer.on_event(Event::tool_call(disp));

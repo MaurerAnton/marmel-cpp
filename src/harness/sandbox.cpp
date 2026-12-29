@@ -747,7 +747,9 @@ int run_sandbox_reentry(const std::filesystem::path& workspace_root,
     if (!workspace_root.empty()) {
         std::error_code ec;
         if (std::filesystem::is_directory(workspace_root, ec)) {
-            (void)::chdir(workspace_root.c_str());
+            if (::chdir(workspace_root.c_str()) != 0) {
+                // Best-effort chdir in confined child before exec.
+            }
         }
     }
     ::execl("/bin/sh", "sh", "-c", shell_command.c_str(), static_cast<char*>(nullptr));

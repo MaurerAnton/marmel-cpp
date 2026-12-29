@@ -107,6 +107,37 @@ inline int run_all(int argc, char** argv) {
     return failed == 0 ? 0 : 1;
 }
 
+template <typename A, typename B>
+inline void assert_eq_impl(const A& va, const B& vb, const char* file, int line,
+                           const char* expr_a, const char* expr_b) {
+    if (!(va == vb)) {
+        std::ostringstream oss;
+        oss << file << ":" << line << ": ASSERT_EQ(" << expr_a << ", " << expr_b
+            << ") failed: got " << to_debug_str(va) << " vs " << to_debug_str(vb);
+        throw AssertionFailure(oss.str());
+    }
+}
+
+template <typename A, typename B>
+inline void assert_ne_impl(const A& va, const B& vb, const char* file, int line,
+                           const char* expr_a, const char* expr_b) {
+    if (va == vb) {
+        std::ostringstream oss;
+        oss << file << ":" << line << ": ASSERT_NE(" << expr_a << ", " << expr_b
+            << ") failed: both equal " << to_debug_str(va);
+        throw AssertionFailure(oss.str());
+    }
+}
+
+inline void assert_contains_impl(std::string_view h, std::string_view n,
+                                 const char* file, int line) {
+    if (h.find(n) == std::string_view::npos) {
+        std::ostringstream oss;
+        oss << file << ":" << line << ": expected \"" << n << "\" in \"" << h << "\"";
+        throw AssertionFailure(oss.str());
+    }
+}
+
 } // namespace marmel::test
 
 #define MARMEL_TEST(name)                                                               \
@@ -131,41 +162,13 @@ inline int run_all(int argc, char** argv) {
 #define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
 
 #define ASSERT_EQ(a, b)                                                                 \
-    do {                                                                                \
-        const auto& _va = (a);                                                          \
-        const auto& _vb = (b);                                                          \
-        if (!(_va == _vb)) {                                                            \
-            std::ostringstream _oss;                                                    \
-            _oss << __FILE__ << ":" << __LINE__ << ": ASSERT_EQ(" #a ", " #b            \
-                 << ") failed: got " << ::marmel::test::to_debug_str(_va)               \
-                 << " vs " << ::marmel::test::to_debug_str(_vb);                        \
-            throw ::marmel::test::AssertionFailure(_oss.str());                         \
-        }                                                                               \
-    } while (0)
+    ::marmel::test::assert_eq_impl((a), (b), __FILE__, __LINE__, #a, #b)
 
 #define ASSERT_NE(a, b)                                                                 \
-    do {                                                                                \
-        const auto& _va = (a);                                                          \
-        const auto& _vb = (b);                                                          \
-        if (_va == _vb) {                                                               \
-            std::ostringstream _oss;                                                    \
-            _oss << __FILE__ << ":" << __LINE__ << ": ASSERT_NE(" #a ", " #b            \
-                 << ") failed: both equal " << ::marmel::test::to_debug_str(_va);       \
-            throw ::marmel::test::AssertionFailure(_oss.str());                         \
-        }                                                                               \
-    } while (0)
+    ::marmel::test::assert_ne_impl((a), (b), __FILE__, __LINE__, #a, #b)
 
 #define ASSERT_CONTAINS(haystack, needle)                                               \
-    do {                                                                                \
-        std::string _h(haystack);                                                       \
-        std::string _n(needle);                                                         \
-        if (_h.find(_n) == std::string::npos) {                                         \
-            std::ostringstream _oss;                                                    \
-            _oss << __FILE__ << ":" << __LINE__ << ": expected \"" << _n                \
-                 << "\" in \"" << _h << "\"";                                           \
-            throw ::marmel::test::AssertionFailure(_oss.str());                         \
-        }                                                                               \
-    } while (0)
+    ::marmel::test::assert_contains_impl((haystack), (needle), __FILE__, __LINE__)
 
 #define ASSERT_THROWS(expr, ex_type)                                                    \
     do {                                                                                \

@@ -372,7 +372,9 @@ std::optional<SpawnedPty> spawn_pty_child(const SpawnSpec& spec,
         (void)::signal(SIGHUP, SIG_DFL);
 
         if (!cwd_str.empty()) {
-            (void)::chdir(cwd_str.c_str());
+            if (::chdir(cwd_str.c_str()) != 0) {
+                // Best-effort chdir in child; exec proceeds in inherited cwd if unavailable.
+            }
         }
 
         if (set_extra_env) {
@@ -736,21 +738,21 @@ public:
             auto idle_ms = std::max<std::int64_t>(
                 0, now - sess->last_activity_ms->load(std::memory_order_relaxed));
             Json item = Json::object();
-            item.set("session_id", Json(sess->id));
-            item.set("pid", Json(static_cast<std::int64_t>(sess->pid)));
-            item.set("is_alive", Json(sess->is_alive->load(std::memory_order_relaxed)));
-            item.set("idle_seconds", Json(idle_ms / 1000));
-            item.set("retained_bytes", Json(static_cast<std::int64_t>(sess->buffer->retained_bytes())));
-            item.set("total_bytes_read", Json(static_cast<std::int64_t>(sess->buffer->retained_bytes())));
-            item.set("dropped_bytes", Json(static_cast<std::int64_t>(sess->buffer->dropped_bytes)));
-            item.set("truncated", Json(sess->buffer->truncated()));
-            item.set("child_reaped", Json(sess->reaper.is_reaped()));
+            item["session_id"] = Json(sess->id);
+            item["pid"] = Json(static_cast<std::int64_t>(sess->pid));
+            item["is_alive"] = Json(sess->is_alive->load(std::memory_order_relaxed));
+            item["idle_seconds"] = Json(idle_ms / 1000);
+            item["retained_bytes"] = Json(static_cast<std::int64_t>(sess->buffer->retained_bytes()));
+            item["total_bytes_read"] = Json(static_cast<std::int64_t>(sess->buffer->retained_bytes()));
+            item["dropped_bytes"] = Json(static_cast<std::int64_t>(sess->buffer->dropped_bytes));
+            item["truncated"] = Json(sess->buffer->truncated());
+            item["child_reaped"] = Json(sess->reaper.is_reaped());
             if (auto st = sess->reaper.exit_status(); st.has_value()) {
-                item.set("child_exit_status", Json(static_cast<std::int64_t>(*st)));
+                item["child_exit_status"] = Json(static_cast<std::int64_t>(*st));
             } else {
-                item.set("child_exit_status", Json::null());
+                item["child_exit_status"] = Json(nullptr);
             }
-            arr.push(std::move(item));
+            arr.push_back(std::move(item));
         }
         return arr;
     }

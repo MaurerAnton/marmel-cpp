@@ -7,6 +7,7 @@
 #include "common/test_harness.hpp"
 #include "common/test_scratch.hpp"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,7 +61,7 @@ std::vector<ZimWriteEntry> sample_entries() {
 
 MARMEL_TEST(zim_archive_all_four_compression_codecs) {
     TempDir tmp("zim_codecs");
-    for (const std::string& codec : {"none", "zlib", "lzma2", "zstd"}) {
+    for (const std::string& codec : std::array<std::string, 4>{"none", "zlib", "lzma2", "zstd"}) {
         auto zim_path = tmp.path() / ("physics_" + codec + ".zim");
         ZimWriteOptions opts;
         opts.compression = codec;

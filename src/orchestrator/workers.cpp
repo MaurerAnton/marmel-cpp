@@ -40,7 +40,6 @@ namespace {
 constexpr std::size_t MAX_RECENT_COMPLETED = 10;
 constexpr char KEY_DISAMBIGUATOR = '#';
 constexpr std::size_t MAX_KEY_DISAMBIGUATION_RETRIES = 16;
-constexpr std::string_view VALIDATOR_ROLE_FAMILY = "validator";
 
 struct WorkerState {
     std::string key;
@@ -929,7 +928,7 @@ bool wait(std::string_view worker_key, const async::CancelToken& token) {
     }
 
     emit_event(ui::Event::subagent_stream_pause(std::string(worker_key), true));
-    PauseDisplayGuard display_guard(std::string(worker_key));
+    PauseDisplayGuard display_guard{std::string(worker_key)};
 
     std::unique_lock<std::mutex> lock(slot->mu);
     while (slot->paused && !token.is_cancelled()) {
