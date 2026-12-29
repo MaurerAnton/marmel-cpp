@@ -10,6 +10,7 @@
 #include "marmel/config.hpp"
 #include "marmel/session/session.hpp"
 #include "marmel/ui/events.hpp"
+#include "marmel/ui/tui/state.hpp"
 
 namespace marmel::ui {
 
@@ -46,6 +47,7 @@ public:
     virtual void shutdown() = 0;
     virtual void set_subagents(std::vector<SubagentDetail>) {}
     virtual void set_thinking_budgets(const config::Config&) {}
+    virtual void set_mcp_state(std::optional<tui::McpState>) {}
     virtual void reset_active_agent() {}
     virtual void note_steer(const SteerTrace&) {}
     virtual bool gates_destructive_commands() const { return false; }

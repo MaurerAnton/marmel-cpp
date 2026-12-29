@@ -505,7 +505,9 @@ std::string footer_legend_text(bool compact) {
     return out;
 }
 
-std::string confirm_text_for(ConfirmAction action) {
+std::string confirm_text_for(ConfirmAction action,
+                             std::optional<std::string_view> target_key = std::nullopt,
+                             std::optional<std::string_view> pending_cmd = std::nullopt) {
     std::string out;
     switch (action) {
         case ConfirmAction::Abort:
@@ -514,8 +516,22 @@ std::string confirm_text_for(ConfirmAction action) {
         case ConfirmAction::Exit:
             out = "Quit the session (Ctrl+D)\nEnds the session and cancels every running worker.";
             break;
-        case ConfirmAction::Reset:
-            out = "Reset the execution plan (/reset)\nClears plan, session bundle, steering history and transcript, and tells the model.";
+        case ConfirmAction::Reset: {
+            const std::string_view cmd =
+                (pending_cmd.has_value() && !pending_cmd->empty()) ? *pending_cmd : "/reset";
+            out = "Reset the execution plan (" + std::string(cmd) +
+                  ")\nClears plan, session bundle, steering history and transcript, and tells the model.";
+            break;
+        }
+        case ConfirmAction::CancelWorker: {
+            const std::string_view target =
+                (target_key.has_value() && !target_key->empty()) ? *target_key : "selected worker";
+            out = "Cancel worker '" + std::string(target) +
+                  "'?\nStops only this worker and leaves other active workers running.";
+            break;
+        }
+        case ConfirmAction::CancelAll:
+            out = "Cancel all active workers (/cancel-all)?\nStops every currently running background specialist.";
             break;
     }
     out.append("\ny / n — confirm / dismiss the pending action");
@@ -1439,6 +1455,47 @@ bool TuiRenderer::is_abort_armed() const {
     return elapsed < std::chrono::seconds(3);
 }
 
+void TuiRenderer::disarm_abort_if_armed() {
+    if (!is_abort_armed()) return;
+    abort_armed_at_.reset();
+    if (confirm_action_ == ConfirmAction::Abort) {
+        confirm_action_.reset();
+        if (overlay_ == OverlayState::Confirm) close_overlay();
+    }
+    status_line_ = "Abort cancelled.";
+    dirty_ = true;
+}
+
+void TuiRenderer::refresh_steer_traces() {
+    bool changed = false;
+    for (auto& trace : steer_traces_) {
+        if (trace.stage != SteerStage::Queued || !trace.notice_id.has_value()) {
+            continue;
+        }
+        if (orchestrator::notice::get_worker_reply(*trace.notice_id).has_value()) {
+            trace.stage = SteerStage::Delivered;
+            trace.reason = "worker replied";
+            changed = true;
+            continue;
+        }
+        auto pending = orchestrator::notice::get_pending_notice(*trace.notice_id);
+        if (!pending.has_value()) {
+            trace.stage = SteerStage::Delivered;
+            if (trace.reason.empty()) {
+                trace.reason = "drained by worker";
+            }
+            changed = true;
+        } else if (orchestrator::notice::is_notice_expired(*pending)) {
+            trace.stage = SteerStage::Revoked;
+            trace.reason = "notice expired";
+            changed = true;
+        }
+    }
+    if (changed) {
+        dirty_ = true;
+    }
+}
+
 // ── Animation & plan polling ────────────────────────────────────────────────
 
 bool TuiRenderer::is_animating() const {
@@ -2020,6 +2077,7 @@ void TuiRenderer::render_into(Buffer& buf,
     }
 
     poll_plan_file_if_due();
+    refresh_steer_traces();
 
     UiView view = UiView::from_renderer(*this);
     const Rect area = buf.area();
@@ -2523,8 +2581,24 @@ void TuiRenderer::draw_workers_pane(Buffer& buf, Rect area, const UiView& view) 
                 section_hdr("[Thinking]");
                 if (show_thought_) {
                     const std::size_t toks = (text_util::utf8_char_count(row.thinking) + 3) / 4;
+                    std::size_t role_budget = default_thinking_budget_;
+                    if (!thinking_budgets_.empty()) {
+                        const std::string lower_name = text_util::to_ascii_lower(row.name);
+                        if (auto it = thinking_budgets_.find(lower_name);
+                            it != thinking_budgets_.end()) {
+                            role_budget = it->second;
+                        } else {
+                            const auto dash = lower_name.find('-');
+                            const std::string prefix =
+                                dash != std::string::npos ? lower_name.substr(0, dash) : lower_name;
+                            if (auto it2 = thinking_budgets_.find(prefix);
+                                it2 != thinking_budgets_.end()) {
+                                role_budget = it2->second;
+                            }
+                        }
+                    }
                     const std::string hdr = " ~" + format_count(toks) + " tokens of " +
-                        format_count(default_thinking_budget_) + " budget:";
+                        format_count(role_budget) + " budget:";
                     dlines.push_back(Line::styled(hdr, Style{}.with_fg(Color::dark_gray())));
                     for (std::string_view l : split_lines_view(row.thinking)) {
                         dlines.push_back(Line::styled(" " + strip_think_tags(l), thought_style()));
@@ -2957,7 +3031,13 @@ void TuiRenderer::draw_help_overlay(Buffer& buf, Rect area) const {
 void TuiRenderer::draw_confirm_overlay(Buffer& buf, Rect area) const {
     if (area.width < 8 || area.height < 4) return;
     const std::string body = confirm_action_.has_value()
-        ? confirm_text_for(*confirm_action_)
+        ? confirm_text_for(*confirm_action_,
+                           confirm_target_key_.has_value()
+                               ? std::optional<std::string_view>(*confirm_target_key_)
+                               : std::nullopt,
+                           pending_confirm_command_.has_value()
+                               ? std::optional<std::string_view>(*pending_confirm_command_)
+                               : std::nullopt)
         : armed_confirm_text();
     std::vector<std::string> source;
     for (std::string_view l : split_lines_view(body)) {
@@ -3138,7 +3218,11 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
         const char32_t ch = static_cast<char32_t>(std::tolower(static_cast<unsigned char>(key.ch & 0x7F)));
         if (ch == 'y') {
             const ConfirmAction action = *confirm_action_;
+            auto target_key = std::move(confirm_target_key_);
+            auto pending_cmd = std::move(pending_confirm_command_);
             confirm_action_.reset();
+            confirm_target_key_.reset();
+            pending_confirm_command_.reset();
             abort_armed_at_.reset();
             close_overlay();
             dirty_ = true;
@@ -3147,9 +3231,29 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                 case ConfirmAction::Exit:
                     request_user_exit();
                     return std::nullopt;
+                case ConfirmAction::CancelWorker: {
+                    if (target_key.has_value() && !target_key->empty()) {
+                        const bool cancelled = orchestrator::cancel_worker(*target_key);
+                        if (cancelled) {
+                            messages_.push_back("[CLI] Cancelled worker '" + *target_key + "'.");
+                            status_line_ = "Cancelled worker '" + *target_key + "'.";
+                        } else {
+                            messages_.push_back("[CLI] No active worker matched '" + *target_key + "'.");
+                            status_line_ = "No active worker matched '" + *target_key + "'.";
+                        }
+                    }
+                    return std::nullopt;
+                }
+                case ConfirmAction::CancelAll: {
+                    orchestrator::cancel_all_active_workers();
+                    messages_.push_back("[CLI] Cancelled all active workers.");
+                    status_line_ = "Cancelled all active workers.";
+                    return std::nullopt;
+                }
                 case ConfirmAction::Reset: {
-                    messages_.push_back("User: /reset");
-                    // Reset renderer-local plan & message state.
+                    const std::string cmd = pending_cmd.value_or("/reset");
+                    messages_.push_back("User: " + cmd);
+                    // Reset renderer-local plan & message state and forward exact command to session loop.
                     plan_content_ = "No active execution plan.";
                     active_plan_task_.reset();
                     had_active_plan_ = false;
@@ -3158,15 +3262,17 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                     steer_sentence_buffer_.clear();
                     current_thought_.clear();
                     current_content_.clear();
-                    return std::string("/reset");
+                    return cmd;
                 }
             }
         }
         if (ch == 'n') {
             confirm_action_.reset();
+            confirm_target_key_.reset();
+            pending_confirm_command_.reset();
             abort_armed_at_.reset();
             close_overlay();
-            status_line_ = "Abort cancelled.";
+            status_line_ = "Action cancelled.";
             dirty_ = true;
             return std::nullopt;
         }
@@ -3174,6 +3280,7 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
 
     // 2. Global view keys.
     if (key.kind == KeyCodeKind::F) {
+        disarm_abort_if_armed();
         switch (key.f_num) {
             case 1: open_help(); return std::nullopt;
             case 2: {
@@ -3213,11 +3320,13 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
     }
 
     if (key.kind == KeyCodeKind::BackTab || (key.kind == KeyCodeKind::Tab && shift)) {
+        disarm_abort_if_armed();
         cycle_focus_pane(false);
         return std::nullopt;
     }
 
     if (key.kind == KeyCodeKind::Tab) {
+        disarm_abort_if_armed();
         // Ghost completion when draft is in slash-command mode.
         const std::string buf = composer_.text();
         if (const auto ctok = command_token(buf); ctok.has_value()) {
@@ -3268,31 +3377,38 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                 return std::nullopt;
             }
             case 'd':
+                disarm_abort_if_armed();
                 show_confirm(ConfirmAction::Exit);
                 status_line_ = "Confirm quit — y to quit, n or Esc to keep working.";
                 return std::nullopt;
             case 'p': {
+                disarm_abort_if_armed();
                 const bool next_plan = !show_plan_panel_;
                 set_view_mode(view_mode_for_panes(next_plan, show_subagent_panel_));
                 return std::nullopt;
             }
             case 'a': {
+                disarm_abort_if_armed();
                 const bool next_workers = !show_subagent_panel_;
                 set_view_mode(view_mode_for_panes(show_plan_panel_, next_workers));
                 return std::nullopt;
             }
             case 't':
+                disarm_abort_if_armed();
                 show_thought_ = !show_thought_;
                 dirty_ = true;
                 return std::nullopt;
             case 'f':
+                disarm_abort_if_armed();
                 set_follow(!follow_);
                 return std::nullopt;
             case 'x':
+                disarm_abort_if_armed();
                 if (focus_ == FocusPane::Workers && !subagents_.empty()) {
                     const std::size_t idx = std::min(selected_subagent_idx_, subagents_.size() - 1);
-                    show_confirm(ConfirmAction::Abort);
-                    status_line_ = "Confirm cancel of worker '" + subagents_[idx].name + "' — y to cancel it.";
+                    confirm_target_key_ = subagents_[idx].name;
+                    show_confirm(ConfirmAction::CancelWorker);
+                    status_line_ = "Confirm cancel of worker '" + subagents_[idx].name + "' — y to cancel it, n or Esc to keep running.";
                 } else {
                     messages_.push_back("[CLI] Ctrl+X asks to cancel the selected roster row of the Workers pane — press Ctrl+A or F5 to focus it.");
                     status_line_ = "Ctrl+X asks to cancel the selected roster row of the Workers pane.";
@@ -3300,6 +3416,7 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                 }
                 return std::nullopt;
             case 'z': {
+                disarm_abort_if_armed();
                 const std::string before = composer_.text();
                 composer_.undo();
                 if (history_index_.has_value() && composer_.text() != before) history_index_.reset();
@@ -3307,6 +3424,7 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                 return std::nullopt;
             }
             case 'y': {
+                disarm_abort_if_armed();
                 if (key.ch == 'y' || key.ch == 'Y') {
                     const std::string before = composer_.text();
                     composer_.redo();
@@ -3317,16 +3435,8 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
                 break;
             }
             case 'j':
+                disarm_abort_if_armed();
                 composer_.insert_newline();
-                dirty_ = true;
-                return std::nullopt;
-            case 'e':
-                // Sticky-error recall chord
-                if (sticky_error_.has_value()) {
-                    messages_.push_back("✗ " + sticky_error_->category + "\n" + sticky_error_->detail + "\nsee .marmel/marmel.log");
-                } else {
-                    messages_.push_back("[CLI] No error recorded to recall.");
-                }
                 dirty_ = true;
                 return std::nullopt;
             default:
@@ -3476,9 +3586,12 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
     }
 
     if (key.kind == KeyCodeKind::PageUp || key.kind == KeyCodeKind::PageDown) {
+        if (focus_ == FocusPane::Input) {
+            return std::nullopt;
+        }
         const bool up = (key.kind == KeyCodeKind::PageUp);
         const std::uint16_t amt = 10;
-        if (focus_ == FocusPane::Transcript || focus_ == FocusPane::Input) {
+        if (focus_ == FocusPane::Transcript) {
             if (up) {
                 const std::uint16_t target = chat_scroll_ > amt ? static_cast<std::uint16_t>(chat_scroll_ - amt) : 0;
                 if (target != chat_scroll_) {
@@ -3638,13 +3751,6 @@ std::optional<std::string> TuiRenderer::handle_key(const KeyEvent& key) {
             open_help();
             return std::nullopt;
         }
-        // Bare `e` sticky-error recall when composer is empty and composer does not hold focus.
-        if (!ctrl && !alt && key.ch == 'e' && composer_.is_empty() && focus_ != FocusPane::Input &&
-            sticky_error_.has_value()) {
-            messages_.push_back("✗ " + sticky_error_->category + "\n" + sticky_error_->detail + "\nsee .marmel/marmel.log");
-            dirty_ = true;
-            return std::nullopt;
-        }
         // Printable during armed abort disarms and inserts.
         if (is_abort_armed()) {
             status_line_ = "Abort cancelled.";
@@ -3682,14 +3788,31 @@ std::optional<std::string> TuiRenderer::submit_composer() {
         const std::string trimmed = std::string(text_util::trim(line));
         const std::string lower = text_util::to_ascii_lower(trimmed);
         if (ui::is_reset_command(lower) || lower == "/reset" || lower == "/clear") {
+            pending_confirm_command_ = trimmed;
             show_confirm(ConfirmAction::Reset);
             status_line_ = "Confirm " + trimmed + " — y to run it, n or Esc to keep working.";
             dirty_ = true;
             return std::nullopt;
         }
+        if (lower == "/cancel-all") {
+            show_confirm(ConfirmAction::CancelAll);
+            status_line_ = "Confirm /cancel-all — y to cancel all active workers, n or Esc to keep working.";
+            dirty_ = true;
+            return std::nullopt;
+        }
+        if (lower.rfind("/cancel ", 0) == 0) {
+            const std::string target(text_util::trim(trimmed.substr(8)));
+            if (!target.empty()) {
+                confirm_target_key_ = target;
+                show_confirm(ConfirmAction::CancelWorker);
+                status_line_ = "Confirm /cancel " + target + " — y to cancel this worker, n or Esc to keep running.";
+                dirty_ = true;
+                return std::nullopt;
+            }
+        }
         if (ui::is_abort_command(lower) || lower == "/exit" || lower == "/quit" ||
             lower == "/abort" || lower == "/q" || lower == "/stop" || lower == ":q" || lower == ":q!") {
-            confirm_action_ = ConfirmAction::Abort;
+            confirm_action_ = ConfirmAction::Exit;
             confirm_open_ = true;
             overlay_ = overlay_for_surface(confirm_open_, help_open_);
             status_line_ = "Confirm " + trimmed + " — y to quit, n or Esc to keep working.";
@@ -4034,9 +4157,25 @@ void TuiRenderer::restore_panes(const session::UiSection& section) {
 }
 
 void TuiRenderer::announce_restore(const session::RepairReport& report) {
+    auto kind_label = [](session::NonRestorableKind k) -> std::string_view {
+        switch (k) {
+            case session::NonRestorableKind::CancellationToken: return "CancellationToken";
+            case session::NonRestorableKind::JoinHandle: return "JoinHandle";
+            case session::NonRestorableKind::PtyProcess: return "PtyProcess";
+            case session::NonRestorableKind::DropGuard: return "DropGuard";
+            case session::NonRestorableKind::PendingNotice: return "PendingNotice";
+            case session::NonRestorableKind::HarnessStats: return "HarnessStats";
+            case session::NonRestorableKind::ToolSchemaCharge: return "ToolSchemaCharge";
+            case session::NonRestorableKind::WorkerHistory: return "WorkerHistory";
+            case session::NonRestorableKind::Other: return "Other";
+        }
+        return "Other";
+    };
     for (const auto& notice : report.notices) {
         if (!session::is_actionable_restore_notice(notice)) continue;
-        messages_.push_back("[CLI] Not restorable after restart [" + notice.subject + "]: " + notice.detail);
+        messages_.push_back("[CLI] Not restorable after restart [" +
+                            std::string(kind_label(notice.kind)) + "] " + notice.subject + ": " +
+                            notice.detail);
     }
     for (const auto& warning : report.warnings) {
         if (!session::is_actionable_restore_warning(warning)) continue;
@@ -4073,10 +4212,12 @@ void leave_alt_screen() {
 bool run(const config::Config& cfg,
          std::optional<std::string> initial,
          std::shared_ptr<orchestrator::OrchestratorManager> manager,
-         std::string* err_out) {
+         std::string* err_out,
+         bool* restore_refused_out) {
     TuiRenderer renderer;
     const auto res = session_runner::run_session(cfg, renderer, std::move(initial), std::move(manager));
     renderer.shutdown();
+    if (restore_refused_out) *restore_refused_out = res.restore_refused.has_value();
     if (!res.ok) {
         if (err_out) *err_out = res.error;
         return false;

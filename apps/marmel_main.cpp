@@ -328,18 +328,6 @@ void setup_terminate_and_crash_hooks() {
     });
 }
 
-bool looks_like_restore_refused(std::string_view err) {
-    return err.find("refus") != std::string_view::npos ||
-           err.find("Refus") != std::string_view::npos ||
-           err.find("fingerprint") != std::string_view::npos ||
-           err.find("Fingerprint") != std::string_view::npos ||
-           err.find("schema_version") != std::string_view::npos ||
-           err.find("format_version") != std::string_view::npos ||
-           err.find("unknown_field") != std::string_view::npos ||
-           err.find("byte_len") != std::string_view::npos ||
-           err.find("pin_violation") != std::string_view::npos;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -430,11 +418,12 @@ int main(int argc, char** argv) {
 
     // 7. Dispatch to raw or TUI UI loop.
     std::string err_msg;
+    bool restore_refused = false;
     bool ok = false;
     if (use_raw) {
-        ok = marmel::ui::raw::run(cfg, args.prompt, manager, &err_msg);
+        ok = marmel::ui::raw::run(cfg, args.prompt, manager, &err_msg, &restore_refused);
     } else {
-        ok = marmel::ui::tui::run(cfg, args.prompt, manager, &err_msg);
+        ok = marmel::ui::tui::run(cfg, args.prompt, manager, &err_msg, &restore_refused);
     }
 
     // 8. Bounded teardown: stop watcher, cancel workers, reap MCP children.
@@ -461,8 +450,8 @@ int main(int argc, char** argv) {
         if (!err_msg.empty()) {
             std::cerr << err_msg << "\n";
         }
-        // Refused --resume maps to named exit code 3 (EXIT_RESTORE_REFUSED).
-        if ((args.resume || cfg.session_resume) && looks_like_restore_refused(err_msg)) {
+        // Refused --resume maps cleanly via typed flag to named exit code 3 (EXIT_RESTORE_REFUSED).
+        if (restore_refused) {
             return marmel::session::EXIT_RESTORE_REFUSED;
         }
         return 1;

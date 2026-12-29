@@ -39,6 +39,8 @@ enum class ConfirmAction {
     Abort,
     Exit,
     Reset,
+    CancelWorker,
+    CancelAll,
 };
 
 struct StickyError {
@@ -136,7 +138,7 @@ public:
     // Event handling & frame rendering (directly testable via TestBackend!)
     std::optional<std::string> handle_terminal_event(const TerminalEvent& ev);
     void render_into(Buffer& buf, std::optional<std::pair<std::uint16_t, std::uint16_t>>* cursor_out = nullptr);
-    void set_mcp_state(std::optional<McpState> state) { mcp_state_ = std::move(state); dirty_ = true; }
+    void set_mcp_state(std::optional<McpState> state) override { mcp_state_ = std::move(state); dirty_ = true; }
     void set_plan_content(std::string content);
     void set_orchestrator_context(std::uint64_t tokens, std::size_t max_tokens);
 
@@ -169,6 +171,8 @@ private:
     std::optional<std::string> submit_composer();
     std::optional<std::string> handle_slash_command(std::string_view cmd);
     void poll_plan_file_if_due();
+    void refresh_steer_traces();
+    void disarm_abort_if_armed();
     bool is_animating() const;
     char current_spinner() const;
     void draw_header(Buffer& buf, Rect area, const UiView& view) const;
@@ -225,6 +229,8 @@ private:
     bool help_open_ = false;
     bool confirm_open_ = false;
     std::optional<ConfirmAction> confirm_action_;
+    std::optional<std::string> confirm_target_key_;
+    std::optional<std::string> pending_confirm_command_;
     bool show_thought_ = false;
     bool show_plan_panel_ = false;
     bool show_subagent_panel_ = false;
@@ -259,6 +265,7 @@ void leave_alt_screen();
 bool run(const config::Config& cfg,
          std::optional<std::string> initial,
          std::shared_ptr<orchestrator::OrchestratorManager> manager,
-         std::string* err_out = nullptr);
+         std::string* err_out = nullptr,
+         bool* restore_refused_out = nullptr);
 
 } // namespace marmel::ui::tui

@@ -28,7 +28,7 @@ namespace marmel::manager {
 inline constexpr std::size_t MAX_TURNS = 100;
 inline constexpr std::uint64_t TURN_WATCHDOG_SECS = 600;
 inline constexpr std::uint64_t TURN_HARD_CAP_SECS = config::DEFAULT_MANAGER_TURN_HARD_CAP_SECS;
-inline constexpr std::uint32_t TASK_FAILURE_ESCALATION_THRESHOLD = 3;
+inline constexpr std::uint32_t TASK_FAILURE_ESCALATION_THRESHOLD = 2;
 inline constexpr std::size_t MAX_MANAGER_AUTONUDGES = 3;
 
 /// True for pure read-only tools safe to fan out in parallel with delegate_task.

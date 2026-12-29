@@ -102,7 +102,7 @@ std::string generate_session_uuid() {
 }
 
 bool trigger_is_throttled(CommitTrigger t) noexcept {
-    return t == CommitTrigger::WorkerLifecycle;
+    return t == CommitTrigger::WorkerLifecycle || t == CommitTrigger::UiEvent;
 }
 
 session::ProcessEnding ending_for_trigger(CommitTrigger t, session::ProcessEnding explicit_ending) {
@@ -577,6 +577,14 @@ bool SessionCommitPump::maybe_commit(CommitTrigger trigger,
         ++g_commit_ledger.commits_attempted;
     }
 
+    if (over_ceiling_ && trigger != CommitTrigger::Reset && trigger != CommitTrigger::Rebirth &&
+        trigger != CommitTrigger::CleanExit && trigger != CommitTrigger::UserAbort &&
+        trigger != CommitTrigger::PlanArchived) {
+        std::lock_guard<std::mutex> lk(g_ledger_mu);
+        ++g_commit_ledger.commits_throttled;
+        return false;
+    }
+
     if (trigger == CommitTrigger::ToolResult && !policy_.allow_throttled) {
         std::lock_guard<std::mutex> lk(g_ledger_mu);
         ++g_commit_ledger.commits_throttled;
@@ -618,12 +626,17 @@ bool SessionCommitPump::maybe_commit(CommitTrigger trigger,
     if (wr.is_ok()) {
         last_commit_at_ = std::chrono::steady_clock::now();
         throttled_pending_ = false;
+        over_ceiling_ = false;
         std::lock_guard<std::mutex> lk(g_ledger_mu);
         ++g_commit_ledger.commits_succeeded;
         return true;
     }
 
     std::string err_msg = wr.error.has_value() ? wr.error->message() : "unknown commit error";
+    if (err_msg.find("size ceiling") != std::string::npos ||
+        err_msg.find("max_bundle_bytes") != std::string::npos) {
+        over_ceiling_ = true;
+    }
     {
         std::lock_guard<std::mutex> lk(g_ledger_mu);
         ++g_commit_ledger.commits_failed;
@@ -965,6 +978,7 @@ RunSessionResult run_session_with_bounds_report(
 
     // Wait briefly if MCP servers are booting asynchronously.
     if (!cfg.mcp_servers.empty()) {
+        renderer.set_mcp_state(mcp_boot_state(cfg.mcp_servers.size()));
         if (auto gate = harness::current_mcp_gate(); gate && gate->manager()) {
             auto mgr = gate->manager();
             const auto deadline =
@@ -976,6 +990,7 @@ RunSessionResult run_session_with_bounds_report(
                 (void)harness::set_mcp_manager(mgr);
             }
         }
+        renderer.set_mcp_state(mcp_boot_state(cfg.mcp_servers.size()));
     }
 
     manager::Plan plan;
@@ -1143,6 +1158,9 @@ RunSessionResult run_session_with_bounds_report(
             had = true;
         }
         project_then_drain_delegation(renderer, subagents, &ui_transcript);
+        if (!cfg.mcp_servers.empty()) {
+            renderer.set_mcp_state(mcp_boot_state(cfg.mcp_servers.size()));
+        }
         if (had) {
             (void)renderer.flush();
             watchdog.note_progress();
@@ -1167,8 +1185,12 @@ RunSessionResult run_session_with_bounds_report(
             debug_log::log_user_input("midflight_steer", input);
             ui_transcript.append(UiRecord::user(input));
             if (orchestrator::has_active_workers()) {
+                std::string goal_txt;
+                if (ctx.messages().size() >= 2 && ctx.messages()[1].content.has_value()) {
+                    goal_txt = *ctx.messages()[1].content;
+                }
                 bg_arb_threads.push_back(bridge::spawn_steer_arbitration(
-                    input, cfg, client, manager, steering_history, steer_arb_ch, stats));
+                    input, cfg, client, manager, steering_history, steer_arb_ch, stats, goal_txt));
             } else {
                 steer_queue.push_back(input);
             }
@@ -1246,6 +1268,9 @@ RunSessionResult run_session_with_bounds_report(
 
             bridge::RendererSink sink(&renderer, &cfg, client, manager, &subagents, &steer_queue,
                                       steering_history, &ui_transcript, stats);
+            if (ctx.messages().size() >= 2 && ctx.messages()[1].content.has_value()) {
+                sink.set_main_goal(*ctx.messages()[1].content);
+            }
 
             std::optional<std::vector<types::ToolDef>> wire_tools;
             if (!ctx.tools().empty()) {
@@ -1488,6 +1513,7 @@ RunSessionResult run_session_with_bounds_report(
 
             if (all_parallel) {
                 ctx.set_consecutive_rebirths(0);
+                maybe_commit(CommitTrigger::PreDispatch);
                 struct PendingCall {
                     types::ToolCall tc;
                     std::optional<agents::Agent> delegated_agent;
@@ -1707,6 +1733,7 @@ RunSessionResult run_session_with_bounds_report(
                                    "synthesis to the user.)";
                         }
                         ctx.push(types::Message::user(std::move(cont)));
+                        commit_pump.reset_ceiling_latch();
                         maybe_commit(CommitTrigger::Rebirth);
                         (void)renderer.flush();
                         break;
@@ -1749,6 +1776,7 @@ RunSessionResult run_session_with_bounds_report(
                     }
 
                     harness::ToolInvocation inv{name, args_val};
+                    maybe_commit(CommitTrigger::PreDispatch);
                     auto fut = std::async(std::launch::async, [inv = std::move(inv)]() {
                         orchestrator::pool::CallContext mctx;
                         mctx.call_class = orchestrator::pool::CallClass::Manager;
@@ -1824,18 +1852,50 @@ RunSessionResult run_session_with_bounds_report(
                     renderer.on_event(Event::tokens_in(ctx.token_count()));
                     surface_compaction_outcome(
                         renderer, ui_transcript, comp, cfg.max_context_tokens);
+                } else if (ctx.should_advise_rebirth()) {
+                    if (ctx.inject_rebirth_advisory_if_needed()) {
+                        renderer.on_event(
+                            Event::status("context advisory: rebirth recommended (>= 80% budget)"));
+                    }
+                }
+                if (plan.exists() && plan.is_complete()) {
+                    ctx.push(types::Message::user(
+                        "(SYSTEM NOTICE: All execution plan tasks are now COMPLETE [x]. "
+                        "Verify final deliverables, archive the completed plan with "
+                        "`archive_current_plan`, and present a clear final summary.)"));
                 }
             }
         }
 
         if (bound_stop_reason.has_value()) {
             const std::string text = bound_stop_reason->text();
+            ctx.push(types::Message::user(
+                "(SYSTEM NOTICE: the previous turn was terminated by a session execution bound: " +
+                text + ")"));
             renderer.on_event(Event::message("\n[" + text + "]\n"));
             renderer.on_event(
                 Event::status(std::string(bound_stop_reason->label()) + " (Ready)"));
             ui_transcript.append(UiRecord::status(text));
             out.report.stops.push_back(std::move(*bound_stop_reason));
+            maybe_commit(CommitTrigger::TurnBoundary);
             (void)renderer.flush();
+        }
+
+        if (steer_abort_requested && !renderer.user_exit_requested()) {
+            steer_abort_requested = false;
+            execution_paused = true;
+            renderer.on_event(Event::status(
+                "Steering redirection: aborted current turn, execution paused (Ready)"));
+            ui_transcript.append(UiRecord::status("aborted by steering redirection"));
+            (void)renderer.flush();
+            if (!steer_queue.empty()) {
+                for (auto& s : steer_queue) {
+                    ctx.push(types::Message::user(std::move(s)));
+                }
+                steer_queue.clear();
+                maybe_commit(CommitTrigger::TurnBoundary);
+                continue;
+            }
         }
 
         if (renderer.aborted() || renderer.user_exit_requested()) {

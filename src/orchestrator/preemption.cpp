@@ -337,6 +337,20 @@ std::size_t PreemptionGuard::paused_count() const noexcept {
     return count;
 }
 
+std::size_t PreemptionGuard::running_count() const noexcept {
+    std::size_t count = 0;
+    for (const auto& h : handles_) {
+        if (!h) {
+            continue;
+        }
+        std::lock_guard<std::mutex> lk(h->mu);
+        if (!h->was_paused || !h->acknowledged || h->stale) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 void PreemptionGuard::abort_all() {
     for (const auto& h : handles_) {
         if (!h) {
@@ -473,26 +487,38 @@ PreemptionGuard pause_conflicting_streams(std::string_view arbitrator_backend,
             std::lock_guard<std::mutex> lk(h->mu);
             acked = h->acknowledged && !h->stale;
             if (!acked) {
+                // Upstream invariant (preemption.rs): NEVER cancel a healthy stream on ACK timeout.
+                // Mark the pause request stale (Resume) and preserve the handle in `guard` as a
+                // running stream so abort_all / abort_matching can still reach it if explicitly
+                // instructed by the arbitrator.
                 h->stale = true;
+                h->was_paused = false;
                 h->decided = true;
-                h->action = llm::PauseAction::Abort;
+                h->action = llm::PauseAction::Resume;
                 h->cv.notify_all();
             }
         }
-        if (acked) {
-            guard.handles_.push_back(std::move(h));
-        } else {
-            // Stream did not yield in time: cancel its token instead of blocking arbitration.
-            if (h->identity.cancel_token.has_value()) {
-                h->identity.cancel_token->cancel();
-            }
+        if (!acked) {
             async::log_warn("preemption",
                             "Stream '" + h->identity.agent_tag +
-                                "' did not acknowledge preemption within deadline; cancelled");
+                                "' did not acknowledge preemption within deadline; preserving as running");
         }
+        guard.handles_.push_back(std::move(h));
     }
 
     return guard;
+}
+
+PreemptionGuard preempt_conflicting_stream_on_backend(
+    std::optional<std::string_view> arbitrator_backend,
+    std::string_view arbitrator_model,
+    std::string_view user_input,
+    std::chrono::milliseconds wait_timeout) {
+    return pause_conflicting_streams(
+        arbitrator_backend.value_or(std::string_view{}),
+        arbitrator_model,
+        user_input,
+        wait_timeout);
 }
 
 std::size_t active_stream_count() {

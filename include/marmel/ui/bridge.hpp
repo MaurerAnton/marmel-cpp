@@ -62,6 +62,7 @@ struct SteerArbEvent {
     std::string text;
     std::optional<SteerTrace> trace;
     std::optional<orchestrator::SteerDecision> decision;
+    std::vector<std::pair<std::string, std::string>> forwarded;
     bool abort_turn = false;
 };
 
@@ -160,11 +161,13 @@ public:
     bool steer_abort_requested() const noexcept { return steer_abort_requested_; }
     std::uint64_t requested_sleep_secs() const noexcept { return requested_sleep_secs_; }
 
+    void set_main_goal(std::string goal) { main_goal_ = std::move(goal); }
     void flush_background_arbitrations();
 
 private:
     Renderer* renderer_ = nullptr;
     [[maybe_unused]] const config::Config* cfg_ = nullptr;
+    std::string main_goal_;
     std::shared_ptr<llm::ChatClient> client_;
     std::shared_ptr<orchestrator::OrchestratorManager> orchestrator_;
     std::vector<SubagentDetail>* subagents_ = nullptr;
@@ -187,7 +190,8 @@ std::thread spawn_steer_arbitration(
     std::shared_ptr<orchestrator::OrchestratorManager> orchestrator_mgr,
     std::shared_ptr<SharedSteeringHistory> steering_history,
     std::shared_ptr<SteerArbChannel> channel,
-    std::shared_ptr<harness::HarnessStats> stats = nullptr);
+    std::shared_ptr<harness::HarnessStats> stats = nullptr,
+    std::string main_goal = {});
 
 struct DrainSteerOutcome {
     bool abort_turn = false;

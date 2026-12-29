@@ -38,6 +38,7 @@ struct AgentBlueprint {
     std::string system_prompt;
     std::vector<std::string> allowed_tools;
     std::vector<std::string> skills;
+    std::optional<std::string> reasoning;
     std::optional<std::string> validation_brief;
     bool no_validate = false;
     std::string raw_markdown;

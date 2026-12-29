@@ -76,6 +76,7 @@ public:
     PreemptionGuard& operator=(const PreemptionGuard&) = delete;
 
     std::size_t paused_count() const noexcept;
+    std::size_t running_count() const noexcept;
     void abort_all();
     void abort_matching(std::optional<std::string_view> target_agent,
                         std::string_view target_tool_call_id);
@@ -91,10 +92,19 @@ private:
 
 /// Conditionally pause active specialist streams sharing the arbitrator's model
 /// unless the arbitrator's backend+model pool has spare session capacity.
+/// Unacknowledged streams on ACK timeout are preserved running (never cancelled)
+/// and remain addressable by `abort_all()` / `abort_matching()`.
 PreemptionGuard pause_conflicting_streams(std::string_view arbitrator_backend,
                                           std::string_view arbitrator_model,
                                           std::string_view user_input,
                                           std::chrono::milliseconds wait_timeout = std::chrono::milliseconds(1500));
+
+/// Upstream-compatible optional-backend entry point (unknown/empty backend treats capacity as saturated).
+PreemptionGuard preempt_conflicting_stream_on_backend(
+    std::optional<std::string_view> arbitrator_backend,
+    std::string_view arbitrator_model,
+    std::string_view user_input,
+    std::chrono::milliseconds wait_timeout = std::chrono::milliseconds(1500));
 
 std::size_t active_stream_count();
 

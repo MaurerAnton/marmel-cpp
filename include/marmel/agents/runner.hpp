@@ -27,16 +27,22 @@ namespace marmel::agents::runner {
 inline constexpr std::size_t MAX_FIX_LOOP_ROUNDS = 200;
 inline constexpr std::size_t MAX_CONSECUTIVE_THINKING_NUDGES = 5;
 inline constexpr std::size_t MAX_MALFORMED_TOOL_CALL_RETRIES = 5;
+inline constexpr std::uint64_t FIX_LOOP_IDLE_LIMIT_SECS = 600;
+
+/// Divide manager hard cap by 6 (floored at 60s when positive), matching upstream fix_loop.rs.
+std::uint64_t resolve_fix_loop_hard_cap_secs(std::uint64_t manager_hard_cap_secs) noexcept;
 
 struct FixLoopBounds {
     std::size_t max_rounds = MAX_FIX_LOOP_ROUNDS;
     std::uint64_t wall_clock_cap_secs = config::DEFAULT_MANAGER_TURN_HARD_CAP_SECS;
+    std::uint64_t idle_limit_secs = FIX_LOOP_IDLE_LIMIT_SECS;
 };
 
 struct FixLoopResult {
     std::string final_text;
     std::vector<types::Message> messages;
     std::size_t turns = 0;
+    std::size_t tools_executed_count = 0;
     bool aborted = false;
     bool content_filtered = false;
     bool verdict_recorded = false;

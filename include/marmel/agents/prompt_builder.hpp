@@ -36,7 +36,8 @@ public:
                                               plan_parse::ValidationDirective directive,
                                               const Catalog& catalog,
                                               const config::Config& cfg,
-                                              const async::CancelToken* cancel = nullptr);
+                                              const async::CancelToken* cancel = nullptr,
+                                              const std::vector<std::string>& context_snippets = {});
 
     /// Pre-generate `.marmel/prompts/<task_id>.md`, `<task_id>-validation.md`,
     /// or `<task_id>-validation-skip.md` for every task in `plan_markdown`.
@@ -54,6 +55,14 @@ public:
                                std::string_view task_id,
                                const AgentBlueprint& bp,
                                std::string* err_out = nullptr);
+
+    /// Record an ad-hoc validation skip for `task_id` (removes any stale `-validation.md`
+    /// brief first, then writes `<task_id>-validation-skip.md`).
+    static bool record_adhoc_no_validation(
+        const std::filesystem::path& prompts_dir,
+        std::string_view task_id,
+        std::string_view reason = "Plan directive (no-validate): validation not required",
+        std::string* err_out = nullptr);
 };
 
 } // namespace marmel::agents

@@ -900,8 +900,8 @@ WorkerRestoreReport install_restored_workers(const std::vector<WorkerSection>& w
         (void)install_one_worker(*section, report);
     }
 
-    // Step 3 — completed ring cap enforcement is handled by insert_restored_worker.
-    report.completed_dropped_by_ring_cap = 0;
+    // Step 3 — enforce completed ring cap and record exact drop count.
+    report.completed_dropped_by_ring_cap = orchestrator::enforce_completed_ring_cap();
     return report;
 }
 
@@ -911,10 +911,10 @@ std::optional<std::uint64_t> retire_interrupted_worker(std::string_view worker_k
 
 std::vector<NonRestorableNotice> pending_notice_notices(std::string_view worker_key) {
     std::vector<NonRestorableNotice> out;
-    const std::string target = trim_lower_ascii(worker_key);
+    const auto routing = orchestrator::notice::worker_routing_identity(worker_key);
     const auto all = orchestrator::notice::all_pending_notices();
     for (const auto& notice : all) {
-        if (trim_lower_ascii(notice.target_worker) == target) {
+        if (routing.routes(notice.target_worker)) {
             out.push_back(NonRestorableNotice{
                 NonRestorableKind::PendingNotice,
                 std::string(worker_key),
@@ -988,18 +988,9 @@ std::string restore_notice(const WorkerRestoreReport& report, const ProcessEndin
             }
         }
 
-        bool has_pty_risk = false;
-        for (const auto& notice : report.notices) {
-            if (notice.subject == key && notice.kind == NonRestorableKind::PtyProcess) {
-                has_pty_risk = true;
-                break;
-            }
-        }
-        if (has_pty_risk) {
-            out.append(
-                "\n      -> do NOT assume the task is finished; do NOT re-run a dispatched "
-                "command blindly");
-        }
+        out.append(
+            "\n      -> do NOT assume the task is finished; do NOT re-run a dispatched "
+            "command blindly");
     }
 
     out.append("\n\n");

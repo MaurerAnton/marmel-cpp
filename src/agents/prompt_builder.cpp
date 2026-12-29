@@ -220,8 +220,10 @@ void apply_validation_policy(AgentBlueprint& bp,
 std::string serialize_blueprint(const AgentBlueprint& bp, std::string_view task_id_str) {
     const std::string created_at = async::utc_now_rfc3339();
     const std::string reasoning =
-        "Synthesized specialist blueprint based on archetype `" +
-        std::string(agent_as_str(bp.base_agent)) + "` and task keywords";
+        (bp.reasoning.has_value() && !text_util::trim(*bp.reasoning).empty())
+            ? *bp.reasoning
+            : ("Synthesized specialist blueprint based on archetype `" +
+               std::string(agent_as_str(bp.base_agent)) + "` and task keywords");
 
     std::ostringstream oss;
     oss << "---\n"
@@ -383,7 +385,9 @@ std::optional<AgentBlueprint> AgentBlueprint::parse_from_markdown(std::string_vi
                             explicit_base_agent = std::string(val);
                         }
                     } else if (key == "reasoning") {
-                        // Consumed for compatibility; stored verbatim in raw_markdown.
+                        if (!val.empty()) {
+                            bp.reasoning = std::string(val);
+                        }
                     } else if (key == "selected_skills") {
                         current_list = 1;
                     } else if (key == "allowed_tools") {
@@ -606,7 +610,8 @@ AgentBlueprint PromptBuilder::build_blueprint_llm(Agent base_agent,
                                                   plan_parse::ValidationDirective directive,
                                                   const Catalog& catalog,
                                                   const config::Config& cfg,
-                                                  const async::CancelToken* cancel) {
+                                                  const async::CancelToken* cancel,
+                                                  const std::vector<std::string>& context_snippets) {
     if (base_agent == Agent::Planner || is_test_runner()) {
         return build_offline_blueprint(base_agent, task_brief, task_id, directive, catalog, cfg);
     }
@@ -617,13 +622,23 @@ AgentBlueprint PromptBuilder::build_blueprint_llm(Agent base_agent,
     const auto servers = cfg.effective_specialist_mcp_servers(agent_as_str(base_agent));
     const std::string mcp_block = prompts::format_mcp_prompt_block(cfg, servers);
 
+    std::string snippets_text;
+    if (context_snippets.empty()) {
+        snippets_text = "None provided";
+    } else {
+        for (std::size_t i = 0; i < context_snippets.size(); ++i) {
+            if (i > 0) snippets_text += "\n---\n";
+            snippets_text += context_snippets[i];
+        }
+    }
+
     std::ostringstream user_prompt;
     user_prompt << "### Incoming Delegation Request\n"
                 << "- **Task ID:** "
                 << (task_id.has_value() ? std::string(*task_id) : std::string("unassigned")) << "\n"
                 << "- **Agent Archetype Hint:** " << agent_as_str(base_agent) << "\n"
                 << "- **Task Brief:**\n" << task_brief << "\n\n"
-                << "- **Context Snippets:**\nNone provided\n\n"
+                << "- **Context Snippets:**\n" << snippets_text << "\n\n"
                 << catalog.render_catalog_summary()
                 << mcp_block;
 
@@ -709,6 +724,7 @@ AgentBlueprint PromptBuilder::build_blueprint_llm(Agent base_agent,
     bp.base_agent = base_agent;
     bp.skills = std::move(parsed_skills);
     bp.allowed_tools = std::move(parsed_tools);
+    bp.reasoning = std::string(*reasoning_sv);
     bp.system_prompt = std::string(*system_sv);
     apply_validation_policy(bp, task_brief, task_id, directive);
     return bp;
@@ -852,6 +868,43 @@ bool PromptBuilder::save_blueprint(const std::filesystem::path& prompts_dir,
     }
 
     return true;
+}
+
+bool PromptBuilder::record_adhoc_no_validation(const std::filesystem::path& prompts_dir,
+                                               std::string_view task_id_raw,
+                                               std::string_view reason,
+                                               std::string* err_out) {
+    const std::string_view norm = task_id::normalize_task_id_ref(task_id_raw);
+    auto valid = task_id::validate_task_id(norm);
+    if (!valid.is_ok()) {
+        if (err_out) {
+            *err_out = "invalid task id `" + std::string(task_id_raw) + "`";
+        }
+        return false;
+    }
+    const std::string stem(*valid.ok);
+    std::error_code ec;
+    std::filesystem::create_directories(prompts_dir, ec);
+
+    if (auto brief_name = validation_prompt_file_name(stem)) {
+        const auto brief_path = prompts_dir / *brief_name;
+        std::error_code del_ec;
+        std::filesystem::remove(brief_path, del_ec);
+        if (del_ec && del_ec != std::errc::no_such_file_or_directory) {
+            if (err_out) {
+                *err_out = "Failed to remove stale validation brief " + brief_path.string() +
+                           ": " + del_ec.message();
+            }
+            return false;
+        }
+    }
+    if (auto skip_name = validation_skip_file_name(stem)) {
+        const auto skip_path = prompts_dir / *skip_name;
+        const std::string body = reason.empty() ? std::string(VALIDATION_SKIP_REASON)
+                                                : std::string(reason);
+        return write_file_text(skip_path, body + "\n", err_out);
+    }
+    return false;
 }
 
 } // namespace marmel::agents

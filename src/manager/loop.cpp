@@ -37,7 +37,7 @@ bool is_read_tool(std::string_view name) noexcept {
 std::string_view deadline_label(DeadlineKind kind) noexcept {
     switch (kind) {
         case DeadlineKind::Stalled: return "turn watchdog";
-        case DeadlineKind::HardCap: return "turn hard cap";
+        case DeadlineKind::HardCap: return "turn deadline";
     }
     return "turn watchdog";
 }
@@ -47,8 +47,9 @@ std::string describe_deadline(DeadlineKind kind,
                               std::chrono::milliseconds hard_limit) {
     if (kind == DeadlineKind::HardCap) {
         auto secs = std::chrono::duration_cast<std::chrono::seconds>(hard_limit).count();
-        return "turn hard cap reached (" + std::to_string(secs) +
-               "s): terminating turn and cancelling in-flight work";
+        return "turn deadline reached (" + std::to_string(secs) +
+               "s): terminating turn and cancelling in-flight work "
+               "(raise manager_turn_hard_cap_secs to extend)";
     }
     auto secs = std::chrono::duration_cast<std::chrono::seconds>(idle_limit).count();
     return "turn watchdog triggered: no observable progress for " + std::to_string(secs) +
@@ -105,9 +106,7 @@ std::chrono::milliseconds TurnWatchdog::time_to_idle_limit() const {
         (now > last_progress_)
             ? std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress_)
             : std::chrono::milliseconds(0);
-    const auto rem_idle = (idle < idle_limit_) ? (idle_limit_ - idle) : std::chrono::milliseconds(0);
-    const auto rem_hard = time_to_hard_limit();
-    return rem_idle < rem_hard ? rem_idle : rem_hard;
+    return (idle < idle_limit_) ? (idle_limit_ - idle) : std::chrono::milliseconds(0);
 }
 
 std::chrono::milliseconds TurnWatchdog::time_to_hard_limit() const {

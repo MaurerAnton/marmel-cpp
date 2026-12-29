@@ -734,7 +734,11 @@ ValidationOutcome run_automated_validation(Agent target_agent,
 
     VerdictLoopOutcome outcome = decode_fix_loop_result(result);
     if (outcome.aborted || token.is_cancelled()) {
-        throw std::runtime_error("Validation aborted by cancellation signal.");
+        active_guard.set_final_status("Aborted");
+        return ValidationOutcome{
+            ValidationOutcomeKind::Aborted,
+            "Validation aborted by cancellation signal.",
+        };
     }
     if (outcome.exhausted) {
         async::log_warn(worker_name,

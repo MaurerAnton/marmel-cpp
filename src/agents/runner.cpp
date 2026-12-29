@@ -345,6 +345,14 @@ std::vector<types::ToolDef> assemble_tools(Agent agent,
     return advertised_tools_for_caller(out, caller);
 }
 
+std::uint64_t resolve_fix_loop_hard_cap_secs(std::uint64_t manager_hard_cap_secs) noexcept {
+    if (manager_hard_cap_secs == 0) {
+        return 0;
+    }
+    const std::uint64_t sliced = manager_hard_cap_secs / 6;
+    return sliced < 60 ? 60 : sliced;
+}
+
 FixLoopResult run_fix_loop(const llm::ChatClient& client,
                            manager::ContextEngine& ctx,
                            const llm::StreamConfig& stream_cfg,
@@ -362,6 +370,7 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
 
     const bool verdict_authority = may_record_verdict(caller);
     const auto started = std::chrono::steady_clock::now();
+    auto last_progress = started;
     std::size_t verdict_reminders = 0;
     std::size_t consecutive_malformed = 0;
     std::size_t consecutive_thinking_nudges = 0;
@@ -378,16 +387,26 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
                 " rounds without concluding";
             break;
         }
+        const auto now = std::chrono::steady_clock::now();
         // Wall-clock cap check
         if (bounds.wall_clock_cap_secs > 0) {
             const auto elapsed_s = static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::steady_clock::now() - started)
-                    .count());
+                std::chrono::duration_cast<std::chrono::seconds>(now - started).count());
             if (elapsed_s >= bounds.wall_clock_cap_secs) {
                 result.final_text =
                     "turn deadline (" + std::to_string(bounds.wall_clock_cap_secs) +
                     "s) exceeded";
+                break;
+            }
+        }
+        // Idle watchdog check (600s default, matching upstream FIX_LOOP_IDLE_LIMIT_SECS)
+        if (bounds.idle_limit_secs > 0) {
+            const auto idle_s = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_progress).count());
+            if (idle_s >= bounds.idle_limit_secs) {
+                result.final_text =
+                    "fix-loop idle watchdog (" + std::to_string(bounds.idle_limit_secs) +
+                    "s) exceeded with no observable progress";
                 break;
             }
         }
@@ -402,8 +421,38 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
         }
         (void)inject_worker_notices(ctx, worker_key);
 
-        auto turn_res =
-            llm::chat_client_turn(client, ctx.messages(), stream_cfg, sink, advertised, &token);
+        // Periodic validator inspection reminders (turns 6, 10, 15, and every 10 turns >= 20)
+        if (stop_on_leave_verdict &&
+            (result.turns == 6 || result.turns == 10 || result.turns == 15 ||
+             (result.turns >= 20 && result.turns % 10 == 0))) {
+            session::mirror_append_here(
+                ctx, types::Message::user(
+                         "SYSTEM NOTICE: Validation turn " + std::to_string(result.turns) +
+                         ". Once you have gathered enough concrete evidence to judge the "
+                         "deliverable, call `leave_verdict` with your verdict ('APPROVED' or "
+                         "'REJECTED') and specific comments."));
+        }
+
+        // Install CallClass::Validator around validator turns so pool accounting & diagnostics
+        // distinguish validator calls from specialist implementation calls.
+        auto turn_res = [&]() {
+            if (stop_on_leave_verdict) {
+                orchestrator::pool::CallContext val_ctx;
+                val_ctx.call_class = orchestrator::pool::CallClass::Validator;
+                if (auto prev = orchestrator::pool::current_call_context(); prev.has_value()) {
+                    val_ctx.agent = prev->agent;
+                    val_ctx.task_id = prev->task_id;
+                } else {
+                    val_ctx.agent = Agent::Validator;
+                }
+                orchestrator::pool::ScopedCallContext val_scope(std::move(val_ctx));
+                return llm::chat_client_turn(client, ctx.messages(), stream_cfg, sink, advertised,
+                                             &token);
+            }
+            return llm::chat_client_turn(client, ctx.messages(), stream_cfg, sink, advertised,
+                                         &token);
+        }();
+        last_progress = std::chrono::steady_clock::now();
 
         if (!turn_res.is_ok()) {
             if (turn_res.error && turn_res.error->kind == llm::ChatErrorKind::Filtered) {
@@ -494,9 +543,16 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
             if (markers::has_terminal_marker(reply.content)) {
                 break;
             }
-            if (reply.content.empty() && !reply.reasoning.empty() &&
-                consecutive_thinking_nudges < MAX_CONSECUTIVE_THINKING_NUDGES) {
+            if (reply.content.empty() && !reply.reasoning.empty()) {
                 ++consecutive_thinking_nudges;
+                if (consecutive_thinking_nudges >= MAX_CONSECUTIVE_THINKING_NUDGES) {
+                    result.final_text =
+                        std::string(markers::MARKER_REPLAN) +
+                        ": specialist exhausted thinking budget " +
+                        std::to_string(MAX_CONSECUTIVE_THINKING_NUDGES) +
+                        " consecutive times without producing actionable output or tool calls.";
+                    break;
+                }
                 session::mirror_append_here(
                     ctx, types::Message::user(
                              "SYSTEM NOTICE: Your thoughts completed with no output text and no "
@@ -522,6 +578,41 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
         bool turn_had_malformed = false;
         bool turn_had_ok = false;
         bool verdict_hit = false;
+
+        // Pre-scan all tool calls for `leave_verdict` before dispatching side-effecting tools
+        // (matching upstream fix_loop.rs:1246-1305).
+        if (stop_on_leave_verdict && verdict_authority) {
+            for (const auto& tc : tool_calls) {
+                if (tc.is_malformed() || !validation::is_leave_verdict_tool(tc.function.name)) {
+                    continue;
+                }
+                Json args_val = Json::try_parse(tc.function.arguments)
+                                    .value_or(Json(tc.function.arguments));
+                auto parsed = validation::parse_leave_verdict_args(args_val);
+                bool approved = parsed.has_value() && parsed->is_approved();
+                std::string comments =
+                    parsed.has_value() ? parsed->text : std::string(NO_EXPLICIT_APPROVAL_REASON);
+                debug_log::log_validation_verdict(caller.role_name(), approved, comments);
+
+                result.verdict_recorded = true;
+                result.verdict_payload = make_verdict_payload_json(approved, comments);
+                std::string summary =
+                    (approved ? "Verdict: APPROVED\n\nComments:\n"
+                              : "Verdict: REJECTED\n\nCritique:\n") +
+                    comments;
+                update_revision(result.final_text, summary);
+                session::mirror_append_here(
+                    ctx, types::Message::tool(tc.id,
+                                              "Verdict recorded via leave_verdict: " +
+                                                  std::string(approved ? "APPROVED" : "REJECTED") +
+                                                  " with comments: " + comments));
+                verdict_hit = true;
+                break;
+            }
+            if (verdict_hit) {
+                break;
+            }
+        }
 
         for (const auto& tc : tool_calls) {
             if (token.is_cancelled() || orchestrator::is_current_or_global_cancelled()) {
@@ -620,6 +711,8 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
                 (caller.kind == harness::ToolCallerKind::Manager)
                     ? harness::dispatch_manager(inv, &token)
                     : harness::dispatch_specialist(inv, caller, &token);
+            ++result.tools_executed_count;
+            last_progress = std::chrono::steady_clock::now();
 
             std::string tool_out;
             if (disp.is_ok()) {
@@ -838,17 +931,20 @@ std::string run_specialist_live(Agent agent,
     if (sc && sc->max_fix_loop_rounds.has_value()) {
         bounds.max_rounds = *sc->max_fix_loop_rounds;
     }
-    bounds.wall_clock_cap_secs = config::active_manager_turn_hard_cap_secs();
+    bounds.wall_clock_cap_secs =
+        resolve_fix_loop_hard_cap_secs(config::active_manager_turn_hard_cap_secs());
 
     std::string final_content;
     bool validation_passed = !requires_validation;
     std::optional<std::string> validator_critique;
     std::size_t val_iter = 0;
+    std::size_t total_tools_executed = 0;
 
     while (true) {
         orchestrator::increment_worker_implementation_turns(active_guard.key());
         auto loop_res = run_fix_loop(client, engine, scfg, tools, caller, active_guard.key(),
                                      monitor, *sink, token, bounds, false);
+        total_tools_executed += loop_res.tools_executed_count;
 
         if (loop_res.aborted || token.is_cancelled() ||
             orchestrator::is_current_or_global_cancelled()) {
@@ -864,6 +960,20 @@ std::string run_specialist_live(Agent agent,
         }
 
         update_revision(final_content, loop_res.final_text);
+
+        // Upstream zero-tool-execution gate (execution.rs:832-846):
+        // if a specialist produced conversational text without executing any tools (and did not
+        // record a verdict or explicit REPLAN), reject without invoking validation.
+        if (total_tools_executed == 0 && !loop_res.verdict_recorded &&
+            !markers::has_replan_marker(final_content) && !skip_reason.has_value() &&
+            requires_validation) {
+            validation_passed = false;
+            validator_critique =
+                "Specialist produced conversational text without executing any tools to perform "
+                "or verify the requested work.";
+            active_guard.set_final_status("Failed (no tools executed)");
+            break;
+        }
 
         if (!requires_validation || markers::has_replan_marker(final_content)) {
             break;
@@ -886,8 +996,19 @@ std::string run_specialist_live(Agent agent,
         orchestrator::emit_status("validator-" + agent_tag + ": testing deliverable (pass " +
                                   std::to_string(val_iter) + "/" + std::to_string(max_val_iters) +
                                   ")...");
-        auto val_out = validation::run_automated_validation(agent, ctx, final_content, cfg, token,
-                                                            val_iter);
+        validation::ValidationOutcome val_out;
+        try {
+            val_out = validation::run_automated_validation(agent, ctx, final_content, cfg, token,
+                                                           val_iter);
+        } catch (const std::exception& ex) {
+            if (token.is_cancelled() || orchestrator::is_current_or_global_cancelled()) {
+                val_out = validation::ValidationOutcome{validation::ValidationOutcomeKind::Aborted,
+                                                        ex.what()};
+            } else {
+                val_out = validation::ValidationOutcome{validation::ValidationOutcomeKind::Rejected,
+                                                        std::string("Validation error: ") + ex.what()};
+            }
+        }
         if (val_out.kind == validation::ValidationOutcomeKind::Aborted || token.is_cancelled()) {
             active_guard.set_final_status("Aborted");
             if (journal) journal->close();

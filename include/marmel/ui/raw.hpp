@@ -21,7 +21,8 @@ bool restore();
 bool run(const config::Config& cfg,
          std::optional<std::string> initial,
          std::shared_ptr<orchestrator::OrchestratorManager> manager,
-         std::string* err_out = nullptr);
+         std::string* err_out = nullptr,
+         bool* restore_refused_out = nullptr);
 
 class RawRenderer final : public Renderer {
 public:

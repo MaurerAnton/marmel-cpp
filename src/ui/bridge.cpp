@@ -26,6 +26,7 @@
 #include "marmel/orchestrator/bus.hpp"
 #include "marmel/orchestrator/delegate.hpp"
 #include "marmel/orchestrator/notice.hpp"
+#include "marmel/orchestrator/preemption.hpp"
 #include "marmel/orchestrator/steer.hpp"
 #include "marmel/orchestrator/workers.hpp"
 #include "marmel/task_id.hpp"
@@ -307,18 +308,15 @@ struct SleepChainState {
 
 std::optional<std::uint64_t> allow_sleep_at(const SleepBudget& budget,
                                             std::uint64_t requested_secs,
-                                            std::chrono::steady_clock::time_point start,
                                             SleepStop& stop_out) {
     if (budget.extensions >= MAX_CHAINED_SLEEP_EXTENSIONS) {
         stop_out = SleepStop::MaxExtensions;
         return std::nullopt;
     }
-    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - start)
-                          .count();
-    std::uint64_t elapsed_secs = elapsed_ms > 0 ? static_cast<std::uint64_t>(elapsed_ms / 1000) : 0;
     std::uint64_t remaining =
-        MAX_CHAINED_SLEEP_SECONDS > elapsed_secs ? (MAX_CHAINED_SLEEP_SECONDS - elapsed_secs) : 0;
+        MAX_CHAINED_SLEEP_SECONDS > budget.total_secs
+            ? (MAX_CHAINED_SLEEP_SECONDS - budget.total_secs)
+            : 0;
     if (remaining < tool_args::SLEEP_MIN_SECS) {
         stop_out = SleepStop::MaxSeconds;
         return std::nullopt;
@@ -373,11 +371,11 @@ ArbitrationRunResult run_steering_arbitration(
     const std::shared_ptr<harness::HarnessStats>& stats,
     const std::shared_ptr<SharedSteeringHistory>& steering_history,
     std::string_view user_msg,
+    std::string_view main_goal,
     Renderer* renderer,
     const std::shared_ptr<SteerArbChannel>& channel) {
     ArbitrationRunResult result;
     std::size_t round = 0;
-    auto chain_start = std::chrono::steady_clock::now();
 
     while (round < MAX_ARBITRATION_ROUNDS) {
         ++round;
@@ -403,7 +401,9 @@ ArbitrationRunResult run_steering_arbitration(
         std::string effective_msg = (round == 1) ? std::string(user_msg) : wake_up_notice(user_msg);
 
         orchestrator::SteerContext sctx;
-        sctx.main_goal = "Execute the user's request safely and completely.";
+        sctx.main_goal = !text_util::trim(main_goal).empty()
+                             ? std::string(text_util::trim(main_goal))
+                             : std::string("Execute the user's request safely and completely.");
         sctx.orchestrator_status = orch_status;
         sctx.pending_approval = "None";
         sctx.plan_progress = plan_progress_str;
@@ -425,8 +425,13 @@ ArbitrationRunResult run_steering_arbitration(
             }
         };
 
+        // Conditionally preempt conflicting specialist streams only when the arbitrator's
+        // backend+model pool lacks spare session capacity (upstream arbiter.rs:619-649).
+        orchestrator::preemption::PreemptionGuard preempt_guard;
         orchestrator::SteerOutcome out;
         if (client) {
+            preempt_guard = orchestrator::preemption::preempt_conflicting_stream_on_backend(
+                client->base_url(), client->model(), effective_msg);
             out = orchestrator::steer::arbitrate_steer_context_stream(
                 *client, sctx, has_active, on_chunk, stats, nullptr);
         }
@@ -439,11 +444,17 @@ ArbitrationRunResult run_steering_arbitration(
         std::string norm = cur_decision.has_value() ? normalize_decision_str(cur_decision->decision)
                                                     : std::string();
         if (norm == "AbortImmediately" || norm == "RejectPlan") {
+            preempt_guard.abort_all();
             orchestrator::cancel_all();
         } else if (cur_decision.has_value()) {
             for (const auto& st : cur_decision->subtasks) {
                 auto action = orchestrator::steer::normalize_steer_subtask_action(st.action);
                 if (action.has_value() && *action == orchestrator::SteerSubtaskAction::Cancel) {
+                    preempt_guard.abort_matching(
+                        st.agent_name.has_value()
+                            ? std::optional<std::string_view>(*st.agent_name)
+                            : std::nullopt,
+                        st.tool_call_id);
                     (void)cancel_addressed_workers(
                         st.agent_name.has_value()
                             ? std::optional<std::string_view>(*st.agent_name)
@@ -452,6 +463,7 @@ ArbitrationRunResult run_steering_arbitration(
                 }
             }
         }
+        preempt_guard.resume_all();
 
         result.decision = cur_decision;
 
@@ -459,7 +471,7 @@ ArbitrationRunResult run_steering_arbitration(
             normalize_decision_str(result.decision->decision) == "Sleep") {
             std::uint64_t requested = clamped_sleep_secs(result.decision->sleep_seconds);
             SleepStop stop = SleepStop::None;
-            auto allowed = allow_sleep_at(result.sleep.budget, requested, chain_start, stop);
+            auto allowed = allow_sleep_at(result.sleep.budget, requested, stop);
             if (!allowed.has_value()) {
                 result.sleep.stop = stop;
                 async::log_warn("marmel::ui::bridge",
@@ -887,7 +899,7 @@ llm::PauseAction RendererSink::on_pause(std::string_view user_input) {
     }
 
     auto arb_result = run_steering_arbitration(client_, stats_, steering_history_, user_msg,
-                                               renderer_, nullptr);
+                                               main_goal_, renderer_, nullptr);
     const auto& decision = arb_result.decision;
 
     if (arb_result.sleep_cancelled) {
@@ -1243,13 +1255,15 @@ std::thread spawn_steer_arbitration(
     std::shared_ptr<orchestrator::OrchestratorManager> orchestrator_mgr,
     std::shared_ptr<SharedSteeringHistory> steering_history,
     std::shared_ptr<SteerArbChannel> channel,
-    std::shared_ptr<harness::HarnessStats> stats) {
+    std::shared_ptr<harness::HarnessStats> stats,
+    std::string main_goal) {
     return std::thread([user_msg = std::move(user_msg),
                         client = std::move(client),
                         orchestrator_mgr = std::move(orchestrator_mgr),
                         steering_history = std::move(steering_history),
                         channel = std::move(channel),
-                        stats = std::move(stats)]() {
+                        stats = std::move(stats),
+                        main_goal = std::move(main_goal)]() {
         if (!channel) return;
         {
             SteerArbEvent ev;
@@ -1259,7 +1273,7 @@ std::thread spawn_steer_arbitration(
         }
 
         auto arb_result = run_steering_arbitration(client, stats, steering_history, user_msg,
-                                                   nullptr, channel);
+                                                   main_goal, nullptr, channel);
         const auto& decision = arb_result.decision;
 
         auto is_terminal_sleep = [&]() {
@@ -1288,9 +1302,9 @@ std::thread spawn_steer_arbitration(
             channel->push(std::move(ev));
         }
 
+        std::vector<std::pair<std::string, std::string>> forwarded_pairs;
         std::optional<std::string> synthesized_answer;
         if (decision.has_value()) {
-            std::vector<std::pair<std::string, std::string>> forwarded_pairs;
             auto outcomes = post_forward_notices(decision->subtasks, user_msg);
             for (const auto& out : outcomes) {
                 if (out.forwarded) {
@@ -1376,6 +1390,7 @@ std::thread spawn_steer_arbitration(
         fin.kind = SteerArbEventKind::Finished;
         fin.text = user_msg;
         fin.decision = decision;
+        fin.forwarded = std::move(forwarded_pairs);
         if (decision.has_value()) {
             std::string norm = normalize_decision_str(decision->decision);
             fin.abort_turn = (norm == "AbortImmediately" || norm == "RejectPlan");
@@ -1587,18 +1602,20 @@ DrainSteerOutcome drain_steer_arbitration_events_with_transcript(
                             "the arbitrator aborted the run; the instruction is handed to the Manager");
                         queue_steer_to(&steer_queue, &renderer, trace, trace.text);
                     } else if (norm == "ForwardToWorker") {
-                        if (!ev.trace.has_value() && ev.trace->stage != SteerStage::Delivered) {
+                        if (!ev.forwarded.empty()) {
+                            renderer.on_event(Event::status(forwarded_status(ev.forwarded, false)));
+                        } else if (ev.trace.has_value() && ev.trace->stage == SteerStage::Delivered) {
+                            renderer.on_event(Event::status(
+                                forwarded_status({{ev.trace->notice_id.value_or(""),
+                                                   ev.trace->target}},
+                                                 false)));
+                        } else {
                             SteerTrace trace = SteerTrace::queued(
                                 user_msg, std::string(MANAGER_TARGET),
                                 "no forwarding notice was posted for this instruction");
                             queue_steer_to(&steer_queue, &renderer, trace, trace.text);
                             renderer.on_event(Event::status(
                                 "No forwarding notice was posted for this steering instruction \xE2\x80\x94 queued for the next turn instead"));
-                        } else {
-                            renderer.on_event(Event::status(
-                                forwarded_status({{ev.trace->notice_id.value_or(""),
-                                                   ev.trace->target}},
-                                                 false)));
                         }
                     } else if (norm == "ApprovePlan") {
                         SteerTrace trace = SteerTrace::queued(

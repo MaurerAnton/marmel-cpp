@@ -709,6 +709,40 @@ bool cancel_worker(std::string_view key_or_task_id) {
     return found;
 }
 
+bool cancel_active_worker(std::optional<std::string_view> target_agent,
+                          std::optional<std::string_view> target_task_id) {
+    const bool has_agent = target_agent.has_value() && !text_util::trim(*target_agent).empty();
+    const bool has_task = target_task_id.has_value() && !text_util::trim(*target_task_id).empty();
+    if (!has_agent && !has_task) {
+        return false;
+    }
+    std::vector<std::pair<std::string, std::optional<async::CancelToken>>> to_cancel;
+    {
+        auto& reg = registry();
+        std::lock_guard<std::mutex> lock(reg.mu);
+        for (const auto& [k, st] : reg.workers) {
+            if (!st.is_active) {
+                continue;
+            }
+            auto identity = worker_identity(k, st.info);
+            const bool match_agent = !has_agent || identity.routes(*target_agent);
+            const bool match_task = !has_task || identity.routes(*target_task_id);
+            if (match_agent && match_task) {
+                to_cancel.emplace_back(k, st.info.cancel_token);
+            }
+        }
+    }
+    const bool found = !to_cancel.empty();
+    for (auto& [key, tok] : to_cancel) {
+        if (tok.has_value()) {
+            tok->cancel();
+        }
+        update_active_worker_status(key, "Aborted");
+        emit_status("[Steering] Cancelled active specialist worker '" + key + "'");
+    }
+    return found;
+}
+
 void cancel_all_active_workers() {
     std::vector<std::pair<std::string, std::optional<async::CancelToken>>> to_cancel;
     {
@@ -756,6 +790,10 @@ void insert_restored_worker(WorkerEntry entry) {
     (void)evict_completed_ring();
 }
 
+std::size_t enforce_completed_ring_cap() {
+    return evict_completed_ring();
+}
+
 std::optional<WorkerEntry> retire_worker_entry(std::string_view key) {
     std::optional<WorkerState> removed;
     {
@@ -793,7 +831,16 @@ std::optional<std::uint64_t> retire_restored_worker(std::string_view key) {
             entry.completed_seq = seq;
             entry.completed_at = std::chrono::steady_clock::now();
             entry.completed_wall_ms = async::epoch_now_ms();
-            entry.info.status = "Retired after restart";
+            const std::string& st = entry.info.status;
+            const bool already_terminal =
+                st.rfind("Aborted", 0) == 0 ||
+                st.rfind("Failed", 0) == 0 ||
+                st == "Completed" ||
+                st == "Approved" ||
+                st == "Approved (validated)";
+            if (!already_terminal) {
+                entry.info.status = "Retired after restart";
+            }
             entry.queue_position = std::nullopt;
             seq_out = seq;
         }

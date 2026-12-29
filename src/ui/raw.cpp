@@ -75,9 +75,13 @@ bool restore() {
 bool run(const config::Config& cfg,
          std::optional<std::string> initial,
          std::shared_ptr<orchestrator::OrchestratorManager> manager,
-         std::string* err_out) {
+         std::string* err_out,
+         bool* restore_refused_out) {
     RawRenderer renderer;
     auto res = session_runner::run_session(cfg, renderer, std::move(initial), std::move(manager));
+    if (restore_refused_out) {
+        *restore_refused_out = res.restore_refused.has_value();
+    }
     if (!res.ok && err_out) {
         *err_out = res.error;
     }

@@ -87,8 +87,10 @@ ResumeIntent resume_intent(const manager::Plan& plan, const config::Config& cfg)
 // Session commit triggers, ledger & throttled pump
 enum class CommitTrigger {
     TurnBoundary,
+    PreDispatch,
     ToolResult,
     WorkerLifecycle,
+    UiEvent,
     Rebirth,
     CleanExit,
     UserAbort,
@@ -125,6 +127,8 @@ public:
 
     const std::string& session_id() const noexcept { return session_id_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
+    bool over_ceiling() const noexcept { return over_ceiling_; }
+    void reset_ceiling_latch() noexcept { over_ceiling_ = false; }
 
 private:
     std::filesystem::path bundle_;
@@ -133,6 +137,7 @@ private:
     session::CommitLock lock_;
     std::optional<std::chrono::steady_clock::time_point> last_commit_at_;
     bool throttled_pending_ = false;
+    bool over_ceiling_ = false;
 };
 
 struct PanicFlushOutcome {
