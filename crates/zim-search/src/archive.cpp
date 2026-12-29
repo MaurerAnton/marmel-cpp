@@ -953,9 +953,8 @@ std::vector<ClusterGroup> ZimArchive::collect_cluster_groups() const {
             continue;
         }
 
-        if (entry.url.size() >= 3 &&
-            (entry.url.substr(entry.url.size() - 3) == ".js" ||
-             entry.url.substr(entry.url.size() - 4) == ".css")) {
+        if ((entry.url.size() >= 3 && entry.url.substr(entry.url.size() - 3) == ".js") ||
+            (entry.url.size() >= 4 && entry.url.substr(entry.url.size() - 4) == ".css")) {
             continue;
         }
         if (entry.url.find(".js") != std::string::npos ||

@@ -42,7 +42,8 @@ std::vector<ZimWriteEntry> sample_entries() {
             "text/html",
             "<html><head><title>General relativity</title></head><body>"
             "<h1>General relativity</h1>"
-            "<p>Albert Einstein formulated general relativity describing gravitation as spacetime curvature.</p>"
+            "<p>Albert Einstein formulated general relativity in 1915 describing gravitation as spacetime curvature "
+            "governed by the Einstein field equations relating energy momentum tensors to Riemannian geometry.</p>"
             "</body></html>",
             std::nullopt,
         },
@@ -82,12 +83,14 @@ MARMEL_TEST(zim_archive_all_four_compression_codecs) {
 
         auto qm = arch->read_by_url("A/Quantum_mechanics");
         ASSERT_TRUE(qm.has_value());
-        ASSERT_CONTAINS(qm->first, "Schrodinger equation");
+        ASSERT_EQ(qm->first, "text/html");
+        ASSERT_CONTAINS(qm->second, "Schrodinger equation");
 
         // Redirect resolves to target article
         auto redir = arch->read_by_url("A/QM_Redirect");
         ASSERT_TRUE(redir.has_value());
-        ASSERT_CONTAINS(redir->first, "Hilbert space");
+        ASSERT_EQ(redir->first, "text/html");
+        ASSERT_CONTAINS(redir->second, "Hilbert space");
 
         auto mp = arch->main_page();
         ASSERT_TRUE(mp.has_value());
