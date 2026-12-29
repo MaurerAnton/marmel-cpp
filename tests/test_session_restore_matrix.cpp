@@ -334,7 +334,7 @@ MARMEL_TEST(worker_journal_cap_truncation_seed_fallback_and_ring_cap) {
     dc.function_name = "run_command";
     dc.arguments = R"({"command":"make"})";
     dc.dispatched = true;
-    intr.dangling = DanglingToolCallState{DanglingStateKind::Dangling, {dc}};
+    intr.dangling = DanglingToolCallState{DanglingStateKind::Dangling, {dc}, {}, {}};
     workers.push_back(intr);
 
     IdentityFloors floors{100, 50, 25};
@@ -455,13 +455,14 @@ MARMEL_TEST(resume_intent_matrix_commit_pump_throttling_and_panic_flush) {
     ASSERT_EQ(after_panic.kind, RestoreOutcomeKind::Restored);
     ASSERT_EQ(after_panic.ending.kind, ProcessEndingKind::PanicHook);
 
-    // Tiny size ceiling triggers over_ceiling latch; reset_ceiling_latch clears it
+    // Tiny size ceiling warns once via size_ceiling_hit and still commits losslessly (upstream contract)
     CommitPolicy tiny_policy;
     tiny_policy.max_bundle_bytes = 64;
+    ASSERT_TRUE(size_ceiling_hit(1024, tiny_policy));
+    ASSERT_FALSE(size_ceiling_hit(1024, tiny_policy)); // Warn-once latch
     ui::session_runner::SessionCommitPump tiny_pump(tmp.path() / "tiny_bundle", "sess-tiny", tiny_policy);
-    ASSERT_FALSE(tiny_pump.maybe_commit(
+    ASSERT_TRUE(tiny_pump.maybe_commit(
         ui::session_runner::CommitTrigger::TurnBoundary, ctx, renderer, transcript, subs));
-    ASSERT_TRUE(tiny_pump.over_ceiling());
     tiny_pump.reset_ceiling_latch();
     ASSERT_FALSE(tiny_pump.over_ceiling());
 

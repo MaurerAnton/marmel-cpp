@@ -262,7 +262,8 @@ InstallOutcome install_one_worker(const WorkerSection& section, WorkerRestoreRep
         return InstallOutcome::Rejected;
     }
 
-    orchestrator::insert_restored_worker(restored_worker_entry(section));
+    report.completed_dropped_by_ring_cap +=
+        orchestrator::insert_restored_worker(restored_worker_entry(section));
 
     const std::vector<std::string> dispatched = dispatched_calls(section);
     if (!dispatched.empty()) {
@@ -883,7 +884,7 @@ WorkerRestoreReport install_restored_workers(const std::vector<WorkerSection>& w
     }
 
     // Step 3 — enforce completed ring cap and record exact drop count.
-    report.completed_dropped_by_ring_cap = orchestrator::enforce_completed_ring_cap();
+    report.completed_dropped_by_ring_cap += orchestrator::enforce_completed_ring_cap();
     return report;
 }
 

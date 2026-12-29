@@ -144,25 +144,26 @@ MARMEL_TEST(tui_confirm_cancel_worker_isolation_cancel_all_and_reset_spelling) {
     tui.set_subagents({sa, sb});
 
     // 1. Ctrl+X on Workers pane opens ConfirmAction::CancelWorker naming ONLY selected worker!
+    // set_subagents({sa, sb}) auto-selects the most recently activated worker (gb).
     tui.set_view_mode(ViewMode::Workers);
     tui.set_focus(FocusPane::Workers);
     (void)tui.handle_terminal_event(TerminalEvent::from_key(make_ctrl_key('x')));
     ASSERT_EQ(tui.overlay(), OverlayState::Confirm);
     ASSERT_EQ(tui.confirm_action().value(), ConfirmAction::CancelWorker);
     ASSERT_TRUE(tui.force_flush());
-    ASSERT_CONTAINS(tb_ptr->last_buffer().dump_plain_text(), ga.key());
+    ASSERT_CONTAINS(tb_ptr->last_buffer().dump_plain_text(), gb.key());
 
-    // Confirming 'y' cancels ONLY ga, NEVER gb!
+    // Confirming 'y' cancels ONLY gb, NEVER ga!
     (void)tui.handle_terminal_event(TerminalEvent::from_key(KeyEvent::character('y')));
-    ASSERT_TRUE(tok_a.is_cancelled());
-    ASSERT_FALSE(tok_b.is_cancelled());
+    ASSERT_TRUE(tok_b.is_cancelled());
+    ASSERT_FALSE(tok_a.is_cancelled());
 
-    // 2. /cancel-all opens ConfirmAction::CancelAll and cancels remaining active worker gb
+    // 2. /cancel-all opens ConfirmAction::CancelAll and cancels remaining active worker ga
     tui.set_focus(FocusPane::Input);
     type_and_submit(tui, "/cancel-all");
     ASSERT_EQ(tui.confirm_action().value(), ConfirmAction::CancelAll);
     (void)tui.handle_terminal_event(TerminalEvent::from_key(KeyEvent::character('y')));
-    ASSERT_TRUE(tok_b.is_cancelled());
+    ASSERT_TRUE(tok_a.is_cancelled());
 
     // 3. /reset-plan preserves exact spelling "/reset-plan" on confirmation!
     std::optional<std::string> emitted;
@@ -329,6 +330,7 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     config::Config cfg;
     cfg.backend_url = srv.v1_url();
     cfg.model = "lifecycle-model";
+    cfg.max_context_tokens = 65536;
     cfg.orchestration.specialists["coder"].enable_validator = false;
     cfg.session_enabled = true;
     config::set_active(cfg);

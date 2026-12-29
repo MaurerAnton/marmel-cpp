@@ -492,6 +492,7 @@ bool is_tool_allowed_for_caller(std::string_view tool_name, const ToolCaller& ca
         if (tool_name == tool_names::TOOL_DELEGATE_TASK ||
             tool_name == tool_names::TOOL_CREATE_PLAN ||
             tool_name == tool_names::TOOL_ARCHIVE_PLAN ||
+            tool_name == tool_names::TOOL_PAUSE_EXECUTION ||
             tool_name == tool_names::TOOL_PAUSE_SUBAGENT ||
             tool_name == tool_names::TOOL_RESUME_SUBAGENT ||
             tool_name == tool_names::TOOL_REBIRTH ||

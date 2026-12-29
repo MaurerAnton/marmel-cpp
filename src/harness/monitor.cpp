@@ -358,7 +358,11 @@ std::optional<types::ToolCall> parse_tool_call_block(std::string_view block) {
         return make_rescued_call(std::move(emb->first), std::move(emb->second));
     }
 
-    if (auto fn_attr = extract_attribute(block, "function"); fn_attr.has_value()) {
+    auto fn_attr = extract_attribute(block, "function");
+    if (!fn_attr.has_value()) {
+        fn_attr = extract_attribute(block, "name");
+    }
+    if (fn_attr.has_value()) {
         std::string name = std::move(*fn_attr);
         std::string_view inner = text_util::trim(extract_inner_text(block));
         Json::Object map;

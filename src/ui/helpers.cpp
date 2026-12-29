@@ -315,6 +315,9 @@ std::string plan_unknown_section(const manager::Plan& plan, std::string_view war
 std::pair<std::string, std::optional<std::string>> plan_prompt_section(
     const manager::Plan& plan) {
     auto gate = session_runner::read_plan_gate(plan);
+    if (gate.kind == session_runner::PlanGateKind::NoPlan) {
+        return {std::string{}, std::nullopt};
+    }
     if (gate.kind == session_runner::PlanGateKind::Error) {
         std::string warning = gate.error.empty()
                                   ? ("execution plan at " + plan.plan_path().string() +
@@ -324,6 +327,9 @@ std::pair<std::string, std::optional<std::string>> plan_prompt_section(
     }
     std::string err;
     auto content_opt = plan.read(&err);
+    if (!content_opt.has_value() && err.empty()) {
+        return {std::string{}, std::nullopt};
+    }
     if (content_opt.has_value()) {
         std::string_view trimmed = text_util::trim(*content_opt);
         if (!trimmed.empty()) {

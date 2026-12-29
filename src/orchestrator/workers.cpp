@@ -767,13 +767,13 @@ void cancel_all_active_workers() {
 // Restore & lifecycle floors
 // ---------------------------------------------------------------------------
 
-void insert_restored_worker(WorkerEntry entry) {
+std::size_t insert_restored_worker(WorkerEntry entry) {
     {
         auto& reg = registry();
         std::lock_guard<std::mutex> lock(reg.mu);
         auto it = reg.workers.find(entry.key);
         if (it != reg.workers.end() && it->second.is_active) {
-            return;
+            return 0;
         }
         WorkerState st;
         st.key = entry.key;
@@ -787,7 +787,7 @@ void insert_restored_worker(WorkerEntry entry) {
         st.queue_position = entry.queue_position;
         reg.workers[entry.key] = std::move(st);
     }
-    (void)evict_completed_ring();
+    return evict_completed_ring();
 }
 
 std::size_t enforce_completed_ring_cap() {

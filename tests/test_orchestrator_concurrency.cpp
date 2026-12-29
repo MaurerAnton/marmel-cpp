@@ -282,7 +282,8 @@ MARMEL_TEST(steer_bridge_sleep_budget_drain_safety_and_decision_parsing) {
     ui::bridge::SleepBudget budget2;
     budget2.record(250);
     ASSERT_TRUE(budget2.can_extend(50));
-    ASSERT_FALSE(budget2.can_extend(51));
+    budget2.record(46); // total_secs = 296 -> remaining = 4s < SLEEP_MIN_SECS (5s)
+    ASSERT_FALSE(budget2.can_extend(10));
 
     // 2. SteerDecision::parse handles markdown fences & <think> prefixes
     auto fenced = steer::SteerDecision::parse(

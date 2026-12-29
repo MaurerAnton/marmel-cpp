@@ -248,8 +248,10 @@ MARMEL_TEST(cli_raw_mode_e2e_tool_execution_and_resume_continuation) {
     TempDir ws("cli_raw_e2e");
     const std::string bin = MARMEL_BINARY_PATH;
 
-    // Create a sample file in workspace so Manager's read_file/glob can inspect it.
+    // Create a sample file and spacious context config so compaction does not evict turn 1.
     ASSERT_TRUE(harness::fs::write_file_atomic(ws.path() / "hello.txt", "MARMEL_FILE_TOKEN_99\n"));
+    const auto cfg_path = ws.path() / "test_marmel.toml";
+    ASSERT_TRUE(harness::fs::write_file_atomic(cfg_path, "max_context_tokens = 65536\n"));
 
     std::atomic<int> call_num{0};
     std::string second_run_prompt_seen;
@@ -279,6 +281,7 @@ MARMEL_TEST(cli_raw_mode_e2e_tool_execution_and_resume_continuation) {
     auto run1 = run_subprocess(
         bin,
         {"--raw", "--fresh", "--keep-session", "--no-sandbox",
+         "--config", cfg_path.string(),
          "--url", srv.v1_url(), "--model", "e2e-cli-model",
          "Inspect hello.txt and report its token"},
         ws.path());
@@ -291,6 +294,7 @@ MARMEL_TEST(cli_raw_mode_e2e_tool_execution_and_resume_continuation) {
     auto run2 = run_subprocess(
         bin,
         {"--raw", "--resume", "--keep-session", "--no-sandbox",
+         "--config", cfg_path.string(),
          "--url", srv.v1_url(), "--model", "e2e-cli-model",
          "Continue after restart"},
         ws.path());
@@ -350,7 +354,9 @@ MARMEL_TEST(cli_zim_search_subcommands_and_live_stdio_mcp_roundtrip) {
             "text/html",
             "<html><head><title>Systems Programming</title></head><body>"
             "<h1>Systems Programming</h1>"
-            "<p>Zero-cost abstractions, RAII destructors, and deterministic memory layouts.</p>"
+            "<p>Zero-cost abstractions, RAII destructors, deterministic memory layouts, "
+            "strong static typing, and explicit ownership semantics allow modern C++20 and Rust "
+            "programs to achieve predictable latency without garbage collection pauses.</p>"
             "</body></html>",
             std::nullopt,
         },
@@ -361,7 +367,9 @@ MARMEL_TEST(cli_zim_search_subcommands_and_live_stdio_mcp_roundtrip) {
             "text/html",
             "<html><head><title>OpenZIM Specification</title></head><body>"
             "<h1>OpenZIM</h1>"
-            "<p>ZIM version 6 stores compressed clusters with LZMA2 and Zstandard.</p>"
+            "<p>ZIM version 6 stores compressed clusters with LZMA2 and Zstandard, "
+            "using sorted URL and title pointer lists for binary-search lookups across "
+            "millions of offline encyclopedia articles without decompression overhead.</p>"
             "</body></html>",
             std::nullopt,
         },

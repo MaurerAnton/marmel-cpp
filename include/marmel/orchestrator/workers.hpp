@@ -107,7 +107,7 @@ bool cancel_worker(std::string_view key_or_task_id);
 bool cancel_active_worker(std::optional<std::string_view> target_agent,
                           std::optional<std::string_view> target_task_id);
 void cancel_all_active_workers();
-void insert_restored_worker(WorkerEntry entry);
+std::size_t insert_restored_worker(WorkerEntry entry);
 std::size_t enforce_completed_ring_cap();
 std::optional<WorkerEntry> retire_worker_entry(std::string_view key);
 std::optional<std::uint64_t> retire_restored_worker(std::string_view key);

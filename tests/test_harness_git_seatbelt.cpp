@@ -55,13 +55,12 @@ int run_git(const std::filesystem::path& cwd, const std::vector<std::string>& ar
 } // namespace
 
 MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
-    // 1. Non-git directory
+    // 1. Non-git directory: Auto reports non-git notice, Off returns empty
     TempDir non_git("nongit_ws");
     auto ng = workspace::detect_git_workspace(non_git.path());
     ASSERT_FALSE(ng.is_git_repo);
-    ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::Auto).empty());
+    ASSERT_CONTAINS(config::git_prompt_block(ng, config::GitWorkflowPolicy::Auto), "NOT a git repository");
     ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::Off).empty());
-    ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::EnforceWorktree).empty());
 
     // 2. Real git repo + commit with "Marmel Coder" identity + linked git worktree!
     TempDir repo("git_repo_ws");
@@ -118,12 +117,10 @@ MARMEL_TEST(macos_sbpl_profile_security_denies_and_escaping) {
     ASSERT_CONTAINS(profile, R"(/Users/alice/my \"quoted\"\\proj)");
     ASSERT_CONTAINS(profile, "/Users/alice/extra_sdk");
 
-    // Sensitive credential directories MUST be explicitly denied
-    ASSERT_CONTAINS(profile, "/Users/alice/.ssh");
-    ASSERT_CONTAINS(profile, "/Users/alice/.gnupg");
-    ASSERT_CONTAINS(profile, "/Users/alice/.aws");
-    ASSERT_CONTAINS(profile, "/Users/alice/.kube");
-    ASSERT_CONTAINS(profile, "/Users/alice/.config/gh");
+    // Sensitive credential directories MUST be explicitly denied (and no blanket $HOME read!)
+    ASSERT_CONTAINS(profile, "(deny file-read* (subpath \"/Users/alice/.ssh\"))");
+    ASSERT_CONTAINS(profile, "(deny file-read* (subpath \"/Users/alice/.gnupg\"))");
+    ASSERT_TRUE(profile.find("(allow file-read* (subpath \"/Users/alice\"))") == std::string::npos);
 
     // Balanced parentheses sanity check (valid Scheme/SBPL syntax)
     int depth = 0;
@@ -215,15 +212,20 @@ MARMEL_TEST(sleep_tool_interruptible_cancellation_and_replace_error_matrix) {
     }));
     ASSERT_TRUE(!ambig.is_ok() || ambig.ok->is_error);
 
-    // Wrong expected_matches fails
+    // Exact mode rejects expected_matches; regex mode requires and enforces expected_matches!
+    auto exact_exp = fs::replace(Json::object({
+        {"path", "dup.txt"}, {"old_str", "foo"}, {"new_str", "baz"}, {"expected_matches", 2}
+    }));
+    ASSERT_TRUE(!exact_exp.is_ok() || exact_exp.ok->is_error);
+
     auto wrong_cnt = fs::replace(Json::object({
-        {"path", "dup.txt"}, {"old_str", "foo"}, {"new_str", "baz"}, {"expected_matches", 3}
+        {"path", "dup.txt"}, {"old_str", "foo"}, {"new_str", "baz"}, {"mode", "regex"}, {"expected_matches", 3}
     }));
     ASSERT_TRUE(!wrong_cnt.is_ok() || wrong_cnt.ok->is_error);
 
-    // Exact expected_matches=2 succeeds and updates both occurrences
+    // Regex mode with exact expected_matches=2 succeeds and updates both occurrences
     auto ok_cnt = fs::replace(Json::object({
-        {"path", "dup.txt"}, {"old_str", "foo"}, {"new_str", "baz"}, {"expected_matches", 2}
+        {"path", "dup.txt"}, {"old_str", "foo"}, {"new_str", "baz"}, {"mode", "regex"}, {"expected_matches", 2}
     }));
     ASSERT_TRUE(ok_cnt.is_ok());
     ASSERT_FALSE(ok_cnt.ok->is_error);

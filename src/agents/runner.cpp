@@ -22,6 +22,7 @@
 #include "marmel/debug_log.hpp"
 #include "marmel/harness/harness.hpp"
 #include "marmel/harness/workspace.hpp"
+#include "marmel/llm/thinking.hpp"
 #include "marmel/manager/phase.hpp"
 #include "marmel/markers.hpp"
 #include "marmel/orchestrator/bus.hpp"
@@ -543,7 +544,12 @@ FixLoopResult run_fix_loop(const llm::ChatClient& client,
             if (markers::has_terminal_marker(reply.content)) {
                 break;
             }
-            if (reply.content.empty() && !reply.reasoning.empty()) {
+            const auto demuxed_reply = llm::demux_stream(reply.content);
+            const std::string_view visible_content = text_util::trim(demuxed_reply.content());
+            const bool has_thinking_only =
+                visible_content.empty() &&
+                (!reply.reasoning.empty() || !text_util::trim(demuxed_reply.thinking()).empty());
+            if (has_thinking_only) {
                 ++consecutive_thinking_nudges;
                 if (consecutive_thinking_nudges >= MAX_CONSECUTIVE_THINKING_NUDGES) {
                     result.final_text =

@@ -196,7 +196,8 @@ MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
             "Particle Physics Topic " + std::to_string(i),
             "text/html",
             "<html><body><h1>Particle " + std::to_string(i) + "</h1><p>Quantum chromodynamics boson lepton decay mode " +
-                std::to_string(i) + " observed at collider detector.</p></body></html>",
+                std::to_string(i) + " observed at collider detector with high energy precision tracking and calorimetry " +
+                "measurements confirming standard model predictions across multiple scattering channels.</p></body></html>",
             std::nullopt,
         });
     }
@@ -217,7 +218,9 @@ MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
                 "A/Topology",
                 "Algebraic Topology",
                 "text/html",
-                "<html><body><h1>Algebraic Topology</h1><p>Homology groups and fundamental group invariants.</p></body></html>",
+                "<html><body><h1>Algebraic Topology</h1><p>Homology groups and fundamental group invariants "
+                "classify topological spaces up to homotopy equivalence using exact sequences, CW complexes, "
+                "covering spaces, and simplicial chain complexes in modern pure mathematics.</p></body></html>",
                 std::nullopt,
             },
         },
@@ -233,8 +236,8 @@ MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
 
     SemanticOptions sopts;
     sopts.lead_only = true;
-    const size_t total_chunks = mgr.ensure_all_indexed(scope, sopts);
-    ASSERT_TRUE(total_chunks >= 41U);
+    const size_t indexed_archives = mgr.ensure_all_indexed(scope, sopts);
+    ASSERT_EQ(indexed_archives, 2U);
 
     // Physics has usable vectors (Hybrid default), Math is BM25-only!
     auto phys_eng = mgr.get_search_engine("physics", false);

@@ -387,11 +387,11 @@ MARMEL_TEST(marker_gated_checkoff_schema_charge_and_rebirth_system_role) {
     manager::ContextEngine ctx(32768);
     ctx.set_system_prompt("You are Coder.");
     ctx.set_goal("Build feature");
-    const std::size_t before_schema = ctx.token_count();
+    const std::size_t before_schema = ctx.request_token_count();
     auto tools = runner::assemble_tools(Agent::Coder, nullptr, cfg);
     ctx.set_tools(tools);
     ASSERT_TRUE(ctx.tool_schema_tokens() > 0U);
-    ASSERT_TRUE(ctx.token_count() > before_schema);
+    ASSERT_TRUE(ctx.request_token_count() > before_schema);
 
     // Rebirth preserves pinned System role [0] and User goal [1] and compacts tail cleanly
     for (int i = 0; i < 8; ++i) {
