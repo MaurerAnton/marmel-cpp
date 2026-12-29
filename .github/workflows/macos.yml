@@ -1,0 +1,39 @@
+name: macOS CI
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    name: macOS Clang (Seatbelt + Build & Test)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install ninja pkg-config openssl@3 pcre2 zstd xz
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix openssl@3)" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DMARMEL_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run unit & integration tests
+        run: ctest --test-dir build --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 300
+
+      - name: Smoke CLI binaries
+        run: |
+          ./build/marmel --help
+          if [ -x ./build/crates/zim-search/zim-search ]; then
+            ./build/crates/zim-search/zim-search --help
+          fi

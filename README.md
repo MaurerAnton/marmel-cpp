@@ -35,16 +35,16 @@ Ported from upstream `Na1w/marmel` (`f1e8519`, 157 commits) with **zero stubs**,
 | `net` (`http`, `sse`, `retry`, TLS trust-store probe) | 248 | 654 | 2.64x |
 | `llm` (`ChatClient`, streaming, thinking demuxer, watchdogs, recovery) | 3,357 | 2,262 | 0.67x |
 | `mcp` (`stdio` + Streamable HTTP/SSE transports, name policy, idle reaper) | 1,251 | 2,303 | 1.84x |
-| `harness` (workspace FS, search, PTY, Landlock LSM, macOS Seatbelt SBPL, monitor) | 7,155 | 7,868 | 1.10x |
-| `agents` (6 specialist roles, catalog, JIT `PromptBuilder`, validator fix loops) | 6,383 | 4,335 | 0.68x |
+| `harness` (workspace FS, search, PTY, Landlock LSM, macOS Seatbelt SBPL, monitor) | 7,155 | 7,876 | 1.10x |
+| `agents` (6 specialist roles, catalog, JIT `PromptBuilder`, validator fix loops) | 6,383 | 4,354 | 0.68x |
 | `manager` (BPE-class `ContextEngine`, compaction, rebirth, turn bounds, plans) | 718 | 2,636 | 3.67x |
 | `orchestrator` (concurrency pools, worker registry, preemption, live steering) | 4,466 | 5,991 | 1.34x |
 | `session` (atomic bundles, L0–L9 restore ladder, N0–N6 normalization, worker journals) | 5,835 | 6,966 | 1.19x |
 | `ui` (4-mode TUI, `TestBackend`, math formatter, `--raw` renderer, session runner) | 18,622 | 14,428 | 0.77x |
 | `crates/zim-search` (ZIM v5/v6 reader/writer, BM25, vector index, MCP, HTTP viewer) | 6,618 | 8,749 | 1.32x |
-| **Total Production Code** | **59,437** | **64,462** | **1.08x** |
+| **Total Production Code** | **59,437** | **64,489** | **1.08x** |
 
-### Test Suite (15 CTest Targets, 6,400+ LOC)
+### Test Suite (15 CTest Targets, 97 Test Cases, 6,500+ LOC)
 
 `test_core`, `test_net_llm`, `test_mcp`, `test_harness`, `test_harness_git_seatbelt`, `test_orchestrator_pool`, `test_orchestrator_concurrency`, `test_agents_validation`, `test_validation_and_roles`, `test_manager_session`, `test_session_restore_matrix`, `test_ui_tui`, `test_tui_session_e2e`, `test_cli_e2e`, and `test_zim_search` — exercising hermetic loopback HTTP/SSE mocks, real POSIX subprocesses & PTYs, git worktrees, fail-closed session corruption ladders, headless TUI rendering, and live JSON-RPC 2.0 MCP servers.
 
@@ -91,11 +91,13 @@ ctest --test-dir build --output-on-failure
 
 GitHub Actions (`.github/workflows/ci.yml`) continuously builds and verifies every commit across:
 
-1. **Linux GCC** (`-Wall -Wextra -Wpedantic -Werror` + full unit & integration `ctest` suite + CLI smoke tests).
-2. **Linux Clang + ASan/UBSan** (AddressSanitizer & UndefinedBehaviorSanitizer across all tests).
-3. **macOS Clang** (Seatbelt sandbox + full build & test suite).
+1. **Linux GCC** (`RelWithDebInfo`, `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wformat=2 -Werror` + 15/15 `ctest` suites + CLI smoke tests).
+2. **Linux Clang Release** (`Release -O3`, `-Werror` + 15/15 `ctest` suites + CLI smoke tests).
+3. **Linux Clang + ASan/UBSan** (`Debug`, AddressSanitizer & UndefinedBehaviorSanitizer across all 15/15 `ctest` suites).
 4. **No-trust-store guard (Linux)** (verifies actionable non-fatal TLS trust-store diagnostics when system CA roots are unavailable).
 5. **LOC Parity & Repository Audit** (verifies English-only sources, verbatim prompt parity with `Na1w/marmel`, and subsystem-by-subsystem LOC parity via `scripts/parity.sh`).
+
+An on-demand **macOS Clang (Seatbelt + Build & Test)** workflow is also provided in `.github/workflows/macos.yml` (`workflow_dispatch`, `macos-latest`).
 
 ## License
 
