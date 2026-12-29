@@ -311,11 +311,12 @@ MARMEL_TEST(cli_production_binary_delegates_to_live_specialist_without_live_test
     ASSERT_TRUE(harness::fs::write_file_atomic(
         cfg_path,
         "max_context_tokens = 65536\n"
-        "[orchestration]\n"
-        "enable_validator = false\n"));
+        "[orchestration.specialists.coder]\n"
+        "enable_validator = true\n"));
 
     std::atomic<int> mgr_calls{0};
     std::atomic<int> coder_calls{0};
+    std::atomic<int> validator_calls{0};
     std::atomic<int> architect_calls{0};
 
     MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
@@ -323,7 +324,7 @@ MARMEL_TEST(cli_production_binary_delegates_to_live_specialist_without_live_test
         r.status = 200;
         r.content_type = "text/event-stream";
 
-        // Identify PromptArchitect, Specialist Coder, or Manager by system prompt content
+        // Identify PromptArchitect, Validator, Specialist Coder, or Manager by payload
         if (req.body.find("Incoming Delegation Request") != std::string::npos) {
             ++architect_calls;
             const std::string bp_json =
@@ -331,6 +332,13 @@ MARMEL_TEST(cli_production_binary_delegates_to_live_specialist_without_live_test
                 "\"allowed_tools\":[\"write_file\",\"read_file\",\"rebirth\"],"
                 "\"system_prompt\":\"You are a live production coder specialist.\"}";
             r.stream_chunks = {make_sse_chat_response(bp_json, "", "stop")};
+            return r;
+        }
+        if (req.body.find("\"leave_verdict\"") != std::string::npos) {
+            ++validator_calls;
+            r.stream_chunks = {make_sse_tool_call_response(
+                "call_val_1", "leave_verdict",
+                R"({"verdict":"APPROVED","comments":"Verified from_prod_coder.txt"})")};
             return r;
         }
         if (req.body.find("live production coder specialist") != std::string::npos) {
@@ -370,6 +378,7 @@ MARMEL_TEST(cli_production_binary_delegates_to_live_specialist_without_live_test
     ASSERT_EQ(run.exit_code, 0);
     ASSERT_TRUE(architect_calls.load() >= 1);
     ASSERT_EQ(coder_calls.load(), 2);
+    ASSERT_EQ(validator_calls.load(), 1);
     ASSERT_EQ(mgr_calls.load(), 2);
     ASSERT_CONTAINS(run.stdout_text, "Delegated production coder finished cleanly.");
     ASSERT_EQ(read_file_bytes(ws.path() / "from_prod_coder.txt"), "LIVE_PROD_SPECIALIST_OK\n");
