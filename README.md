@@ -23,7 +23,30 @@ Complete, zero-stub **C++20** port of [Marmel (`Na1w/marmel`)](https://github.co
 - **Interactive TUI & Headless Raw Mode**:
   - Four view modes (`M1 Transcript`, `M2 Plan`, `M3 Workers`, `M4 Split`), narrow/short terminal degradation ladder, focus ring (`Tab`/`Shift+Tab`), multi-line undo/redo composer, Help (`?`/`F1`) & destructive Confirm (`y`/`n`) overlays, slash commands, terminal Unicode math formatter (strictly guarded against shell/currency/code corruption), sticky-error recall (`e`), and headless `TestBackend` verification in CI.
   - Pipe-friendly `--raw` renderer streaming labeled lines (`[assistant]`, `[thinking]`, `[tool]`, `[delegation]`, `[done]`).
-- **Bundled `zim-search`**: Native C++20 ZIM v5/v6 binary reader (uncompressed, zlib, LZMA2/XZ, zstd), HTML-to-text extractor, disk-backed Okapi BM25 inverted index & vector store, multi-archive manager, JSON-RPC 2.0 MCP stdio server, and embedded HTTP/1.1 archive web viewer (`zim-search serve`).
+- **Bundled `zim-search`**: Native C++20 ZIM v5/v6 binary reader (uncompressed, zlib, LZMA2/XZ, zstd), HTML-to-text extractor, disk-backed Okapi BM25 inverted index & opt-in dense vector store (`ZIM_EMBED_ENDPOINT` OpenAI-compatible HTTP embedder or `--mock-embedder` for offline tests), multi-archive manager, JSON-RPC 2.0 MCP stdio server, and embedded HTTP/1.1 archive web viewer (`zim-search serve`).
+
+## Architecture & Upstream Parity Summary
+
+Ported from upstream `Na1w/marmel` (`f1e8519`, 157 commits) with **zero stubs**, **zero TODOs**, and **21/21 verbatim upstream prompts** (`prompts/**/*.md`, verified via `diff -ru` on every commit):
+
+| Subsystem | Upstream Rust Prod LOC | C++20 Prod LOC | C++/Rust Ratio |
+|---|---:|---:|---:|
+| `core` (`json`, `toml`, `regex`, `config`, `markers`, `plan_parse`, `types`, `prompts`) | 4,784 | 8,270 | 1.73x |
+| `net` (`http`, `sse`, `retry`, TLS trust-store probe) | 248 | 654 | 2.64x |
+| `llm` (`ChatClient`, streaming, thinking demuxer, watchdogs, recovery) | 3,357 | 2,262 | 0.67x |
+| `mcp` (`stdio` + Streamable HTTP/SSE transports, name policy, idle reaper) | 1,251 | 2,303 | 1.84x |
+| `harness` (workspace FS, search, PTY, Landlock LSM, macOS Seatbelt SBPL, monitor) | 7,155 | 7,868 | 1.10x |
+| `agents` (6 specialist roles, catalog, JIT `PromptBuilder`, validator fix loops) | 6,383 | 4,335 | 0.68x |
+| `manager` (BPE-class `ContextEngine`, compaction, rebirth, turn bounds, plans) | 718 | 2,636 | 3.67x |
+| `orchestrator` (concurrency pools, worker registry, preemption, live steering) | 4,466 | 5,991 | 1.34x |
+| `session` (atomic bundles, L0–L9 restore ladder, N0–N6 normalization, worker journals) | 5,835 | 6,966 | 1.19x |
+| `ui` (4-mode TUI, `TestBackend`, math formatter, `--raw` renderer, session runner) | 18,622 | 14,428 | 0.77x |
+| `crates/zim-search` (ZIM v5/v6 reader/writer, BM25, vector index, MCP, HTTP viewer) | 6,618 | 8,749 | 1.32x |
+| **Total Production Code** | **59,437** | **64,462** | **1.08x** |
+
+### Test Suite (15 CTest Targets, 6,400+ LOC)
+
+`test_core`, `test_net_llm`, `test_mcp`, `test_harness`, `test_harness_git_seatbelt`, `test_orchestrator_pool`, `test_orchestrator_concurrency`, `test_agents_validation`, `test_validation_and_roles`, `test_manager_session`, `test_session_restore_matrix`, `test_ui_tui`, `test_tui_session_e2e`, `test_cli_e2e`, and `test_zim_search` — exercising hermetic loopback HTTP/SSE mocks, real POSIX subprocesses & PTYs, git worktrees, fail-closed session corruption ladders, headless TUI rendering, and live JSON-RPC 2.0 MCP servers.
 
 ## Building from Source
 

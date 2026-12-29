@@ -435,10 +435,11 @@ MARMEL_TEST(prompt_builder_llm_live_synthesis_context_snippets_and_fallback) {
             const std::string json_reply =
                 "```json\n"
                 "{\n"
-                "  \"system_prompt\": \"You are a specialized parser coder.\",\n"
-                "  \"validation_brief\": \"Verify parser edge cases and zero warnings.\",\n"
+                "  \"role_name\": \"parser_coder\",\n"
                 "  \"reasoning\": \"Selected strict read/write/run allowlist for parser task.\",\n"
-                "  \"tools\": [\"read_file\", \"write_file\", \"run_command\"]\n"
+                "  \"selected_skills\": [\"clean_code\", \"testing\"],\n"
+                "  \"allowed_tools\": [\"read_file\", \"write_file\", \"run_command\"],\n"
+                "  \"system_prompt\": \"You are a specialized parser coder.\"\n"
                 "}\n"
                 "```";
             r.stream_chunks = {make_sse_chat_response(json_reply, "", "stop")};
@@ -452,10 +453,10 @@ MARMEL_TEST(prompt_builder_llm_live_synthesis_context_snippets_and_fallback) {
     config::Config cfg;
     cfg.backend_url = srv.v1_url();
     cfg.model = "architect-model";
-    Catalog catalog = Catalog::from_config(cfg);
+    Catalog catalog = Catalog::built_in_only();
 
-    // 1. Valid LLM JSON blueprint preserves system_prompt, validation_brief, reasoning, tools,
-    //    and forwards context_snippets in the request payload!
+    // 1. Valid LLM JSON blueprint preserves role_name, system_prompt, reasoning,
+    //    selected_skills, allowed_tools (+ auto-added rebirth), and forwards context_snippets!
     auto bp = PromptBuilder::build_blueprint_llm(
         Agent::Coder,
         "Implement RFC parser",
@@ -466,13 +467,14 @@ MARMEL_TEST(prompt_builder_llm_live_synthesis_context_snippets_and_fallback) {
         nullptr,
         {"Snippet A: parser lives in src/parser.cpp"});
     ASSERT_CONTAINS(captured_req_body, "Snippet A: parser lives in src/parser.cpp");
+    ASSERT_EQ(bp.role_name, "parser_coder");
     ASSERT_CONTAINS(bp.system_prompt, "specialized parser coder");
     ASSERT_TRUE(bp.validation_brief.has_value());
-    ASSERT_CONTAINS(*bp.validation_brief, "parser edge cases");
+    ASSERT_CONTAINS(*bp.validation_brief, "t-parser");
     ASSERT_TRUE(bp.reasoning.has_value());
     ASSERT_CONTAINS(*bp.reasoning, "strict read/write/run allowlist");
-    ASSERT_TRUE(bp.tools.has_value());
-    ASSERT_EQ(bp.tools->size(), 3U);
+    ASSERT_EQ(bp.skills.size(), 2U);
+    ASSERT_EQ(bp.allowed_tools.size(), 4U); // 3 requested + auto-appended "rebirth"
 
     // 2. Malformed LLM output gracefully falls back to valid offline blueprint
     auto fallback = PromptBuilder::build_blueprint_llm(
