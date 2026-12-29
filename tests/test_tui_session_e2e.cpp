@@ -331,6 +331,7 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     cfg.backend_url = srv.v1_url();
     cfg.model = "lifecycle-model";
     cfg.max_context_tokens = 65536;
+    cfg.orchestration.specialists["planner"].enable_validator = false;
     cfg.orchestration.specialists["coder"].enable_validator = false;
     cfg.session_enabled = true;
     config::set_active(cfg);

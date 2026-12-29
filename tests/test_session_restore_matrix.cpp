@@ -467,8 +467,10 @@ MARMEL_TEST(resume_intent_matrix_commit_pump_throttling_and_panic_flush) {
     ASSERT_FALSE(tiny_pump.over_ceiling());
 
     // Staging file stale check: foreign PID stale, own PID preserved
-    ASSERT_TRUE(is_stale_staging_name(".manager.json.tmp.999999.123.0", 42));
-    ASSERT_FALSE(is_stale_staging_name(".manager.json.tmp.42.123.0", 42));
+    const std::string foreign_stage = staging_name("manager.json", 999999, 123, 0);
+    const std::string own_stage = staging_name("manager.json", 42, 123, 0);
+    ASSERT_TRUE(is_stale_staging_name(foreign_stage, 42));
+    ASSERT_FALSE(is_stale_staging_name(own_stage, 42));
     ASSERT_FALSE(is_stale_staging_name("manager.json", 42));
 
     ui::session_runner::set_resume_request(false, false);

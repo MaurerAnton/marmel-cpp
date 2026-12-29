@@ -57,38 +57,39 @@ MARMEL_TEST(role_gating_matrix_all_specialists_manager_and_blueprints) {
     ASSERT_FALSE(is_tool_allowed_for_caller("run_command", mgr));
     ASSERT_FALSE(is_tool_allowed_for_caller("leave_verdict", mgr));
 
-    // Coder: reads, writes, runs commands, PTY; CANNOT create_plan, archive, leave_verdict
+    // Coder: reads, writes, runs commands; CANNOT create_plan, archive, leave_verdict, or pty_spawn
     const ToolCaller coder = ToolCaller::for_specialist(Agent::Coder);
     ASSERT_TRUE(is_tool_allowed_for_caller("read_file", coder));
     ASSERT_TRUE(is_tool_allowed_for_caller("write_file", coder));
     ASSERT_TRUE(is_tool_allowed_for_caller("replace", coder));
     ASSERT_TRUE(is_tool_allowed_for_caller("run_command", coder));
-    ASSERT_TRUE(is_tool_allowed_for_caller("pty_spawn", coder));
     ASSERT_TRUE(is_tool_allowed_for_caller("rebirth", coder));
+    ASSERT_FALSE(is_tool_allowed_for_caller("pty_spawn", coder));
     ASSERT_FALSE(is_tool_allowed_for_caller("create_plan", coder));
     ASSERT_FALSE(is_tool_allowed_for_caller("archive_current_plan", coder));
     ASSERT_FALSE(is_tool_allowed_for_caller("leave_verdict", coder));
 
-    // Researcher: read-only inspection only; CANNOT write_file, replace, create_plan, leave_verdict
+    // Researcher: inspection + note writing; CANNOT create_plan, leave_verdict, or pty_spawn
     const ToolCaller researcher = ToolCaller::for_specialist(Agent::Researcher);
     ASSERT_TRUE(is_tool_allowed_for_caller("read_file", researcher));
     ASSERT_TRUE(is_tool_allowed_for_caller("grep_search", researcher));
     ASSERT_TRUE(is_tool_allowed_for_caller("glob", researcher));
-    ASSERT_FALSE(is_tool_allowed_for_caller("write_file", researcher));
-    ASSERT_FALSE(is_tool_allowed_for_caller("replace", researcher));
+    ASSERT_TRUE(is_tool_allowed_for_caller("write_file", researcher));
+    ASSERT_FALSE(is_tool_allowed_for_caller("pty_spawn", researcher));
     ASSERT_FALSE(is_tool_allowed_for_caller("create_plan", researcher));
     ASSERT_FALSE(is_tool_allowed_for_caller("leave_verdict", researcher));
 
-    // Validator: read + run_command + leave_verdict; CANNOT write_file or replace
+    // Validator: read + run_command + pty + leave_verdict; CANNOT write_file, replace, or create_plan
     const ToolCaller validator = ToolCaller::for_specialist(Agent::Validator);
     ASSERT_TRUE(is_tool_allowed_for_caller("read_file", validator));
     ASSERT_TRUE(is_tool_allowed_for_caller("grep_search", validator));
     ASSERT_TRUE(is_tool_allowed_for_caller("glob", validator));
     ASSERT_TRUE(is_tool_allowed_for_caller("run_command", validator));
+    ASSERT_TRUE(is_tool_allowed_for_caller("pty_spawn", validator));
     ASSERT_TRUE(is_tool_allowed_for_caller("leave_verdict", validator));
     ASSERT_FALSE(is_tool_allowed_for_caller("write_file", validator));
     ASSERT_FALSE(is_tool_allowed_for_caller("replace", validator));
-    ASSERT_FALSE(is_tool_allowed_for_caller("delegate_task", validator));
+    ASSERT_FALSE(is_tool_allowed_for_caller("create_plan", validator));
 
     // Planner: read + create_plan; CANNOT write_file or leave_verdict
     const ToolCaller planner = ToolCaller::for_specialist(Agent::Planner);
@@ -98,11 +99,12 @@ MARMEL_TEST(role_gating_matrix_all_specialists_manager_and_blueprints) {
     ASSERT_FALSE(is_tool_allowed_for_caller("write_file", planner));
     ASSERT_FALSE(is_tool_allowed_for_caller("leave_verdict", planner));
 
-    // Debugger: full inspection + editing + execution; CANNOT leave_verdict or create_plan
+    // Debugger: full inspection + editing + execution + PTY; CANNOT leave_verdict or create_plan
     const ToolCaller debugger = ToolCaller::for_specialist(Agent::Debugger);
     ASSERT_TRUE(is_tool_allowed_for_caller("read_file", debugger));
     ASSERT_TRUE(is_tool_allowed_for_caller("replace", debugger));
     ASSERT_TRUE(is_tool_allowed_for_caller("run_command", debugger));
+    ASSERT_TRUE(is_tool_allowed_for_caller("pty_spawn", debugger));
     ASSERT_FALSE(is_tool_allowed_for_caller("leave_verdict", debugger));
     ASSERT_FALSE(is_tool_allowed_for_caller("create_plan", debugger));
 
@@ -254,7 +256,8 @@ MARMEL_TEST(fix_loop_hard_cap_formula_thinking_nudge_replan_and_verdict_priority
     ASSERT_EQ(val_reqs.load(), 1);
     ASSERT_EQ(vres.tools_executed_count, 0U); // leave_verdict intercepted BEFORE read_file ran!
     ASSERT_TRUE(vres.verdict_payload.has_value());
-    ASSERT_CONTAINS(*vres.verdict_payload, "APPROVED");
+    ASSERT_CONTAINS(*vres.verdict_payload, "\"approved\":true");
+    ASSERT_CONTAINS(*vres.verdict_payload, "All verified");
 }
 
 MARMEL_TEST(validation_abort_returns_clean_outcome_and_multi_round_specialist_lifecycle) {

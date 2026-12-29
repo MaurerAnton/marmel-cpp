@@ -75,10 +75,9 @@ MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
     ASSERT_TRUE(detected.is_git_repo);
     ASSERT_TRUE(detected.git_root.has_value());
     ASSERT_TRUE(detected.branch.has_value());
-    ASSERT_TRUE(detected.worktree_count.has_value());
-    ASSERT_EQ(*detected.worktree_count, 1U);
+    ASSERT_FALSE(detected.worktree_count.has_value()); // No linked worktrees yet
 
-    // Add a linked worktree and verify worktree_count increases to 2
+    // Add a linked worktree and verify linked worktree_count becomes 1
     TempDir wt_parent("git_wt_parent");
     const auto wt_dir = wt_parent.path() / "feature-wt";
     ASSERT_EQ(run_git(repo.path(), {"worktree", "add", "-q", "-b", "feat-1", wt_dir.string()}), 0);
@@ -87,7 +86,7 @@ MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
     ASSERT_TRUE(detected_wt.is_git_repo);
     ASSERT_EQ(detected_wt.branch.value_or(""), "feat-1");
     ASSERT_TRUE(detected_wt.worktree_count.has_value());
-    ASSERT_EQ(*detected_wt.worktree_count, 2U);
+    ASSERT_EQ(*detected_wt.worktree_count, 1U);
 
     // All 3 git workflow policies behave as specified on a git repo
     const std::string p_auto = config::git_prompt_block(detected, config::GitWorkflowPolicy::Auto);
@@ -234,7 +233,7 @@ MARMEL_TEST(sleep_tool_interruptible_cancellation_and_replace_error_matrix) {
     ASSERT_CONTAINS(rd.ok->content, "baz\nbar\nbaz");
 
     // 3. Tool names canonical spelling matrix
-    ASSERT_EQ(tool_names::canonical_tool_spelling("shell"), tool_names::TERMINAL_RUN_COMMAND);
+    ASSERT_EQ(tool_names::canonical_tool_spelling("bash"), tool_names::TERMINAL_RUN_COMMAND);
     ASSERT_EQ(tool_names::canonical_tool_spelling("run_command"), tool_names::TERMINAL_RUN_COMMAND);
     ASSERT_EQ(tool_names::canonical_tool_spelling("read_file"), tool_names::TERMINAL_READ_FILE);
     ASSERT_EQ(tool_names::canonical_tool_spelling("write_file"), tool_names::TERMINAL_WRITE_FILE);

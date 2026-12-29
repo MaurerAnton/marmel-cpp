@@ -1004,7 +1004,7 @@ PaginatedSearchResults ArchiveManager::search(std::optional<std::string_view> id
                                               size_t limit,
                                               bool auto_index) const {
     auto t_total = std::chrono::steady_clock::now();
-    const size_t fetch_limit = offset + limit;
+    const size_t fetch_limit = offset + limit + 1;
     std::vector<MultiSearchResult> aggregated;
 
     const char* mode_label = "Auto (BM25 default)";
