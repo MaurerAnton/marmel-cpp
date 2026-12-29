@@ -7,6 +7,7 @@
 #include "marmel/agents/runner.hpp"
 
 #include <cstdlib>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -16,6 +17,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+#include "marmel/harness/pty.hpp"
 #include "marmel/orchestrator/bus.hpp"
 #include "marmel/prompts.hpp"
 #include "marmel/text_util.hpp"
@@ -238,12 +244,27 @@ bool is_test_runner() {
     if (std::getenv("MARMEL_LIVE_TEST") != nullptr) {
         return false;
     }
+    // Production marmel binary explicitly registers sandbox re-entry support
+    // (name-blind C++ equivalent of Rust !cfg!(test)); never misclassify a
+    // production executable running from a build directory as a test runner.
+    if (harness::pty::is_sandbox_reentry_supported()) {
+        return false;
+    }
     std::error_code ec;
     std::filesystem::path exe_path;
 #if defined(__linux__)
     exe_path = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) {
         exe_path.clear();
+    }
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    (void)::_NSGetExecutablePath(nullptr, &size);
+    if (size > 0) {
+        std::vector<char> buf(size + 1, '\0');
+        if (::_NSGetExecutablePath(buf.data(), &size) == 0) {
+            exe_path = std::filesystem::path(buf.data());
+        }
     }
 #endif
     if (exe_path.empty()) {
@@ -253,8 +274,6 @@ bool is_test_runner() {
     const std::string fname = exe_path.filename().string();
     return full.find("/deps/") != std::string::npos ||
            full.find("\\deps\\") != std::string::npos ||
-           full.find("/build/") != std::string::npos ||
-           full.find("\\build\\") != std::string::npos ||
            fname.rfind("test_", 0) == 0 ||
            fname.rfind("test-", 0) == 0;
 }

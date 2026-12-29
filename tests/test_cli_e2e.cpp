@@ -304,6 +304,77 @@ MARMEL_TEST(cli_raw_mode_e2e_tool_execution_and_resume_continuation) {
     ASSERT_CONTAINS(second_run_prompt_seen, "Continue after restart");
 }
 
+MARMEL_TEST(cli_production_binary_delegates_to_live_specialist_without_live_test_env) {
+    TempDir ws("cli_prod_delegate");
+    const std::string bin = MARMEL_BINARY_PATH;
+    const auto cfg_path = ws.path() / "prod.toml";
+    ASSERT_TRUE(harness::fs::write_file_atomic(
+        cfg_path,
+        "max_context_tokens = 65536\n"
+        "[orchestration]\n"
+        "enable_validator = false\n"));
+
+    std::atomic<int> mgr_calls{0};
+    std::atomic<int> coder_calls{0};
+    std::atomic<int> architect_calls{0};
+
+    MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
+        HttpResponse r;
+        r.status = 200;
+        r.content_type = "text/event-stream";
+
+        // Identify PromptArchitect, Specialist Coder, or Manager by system prompt content
+        if (req.body.find("Incoming Delegation Request") != std::string::npos) {
+            ++architect_calls;
+            const std::string bp_json =
+                "{\"role_name\":\"prod_coder\",\"reasoning\":\"Need write_file\",\"selected_skills\":[\"clean_code\"],"
+                "\"allowed_tools\":[\"write_file\",\"read_file\",\"rebirth\"],"
+                "\"system_prompt\":\"You are a live production coder specialist.\"}";
+            r.stream_chunks = {make_sse_chat_response(bp_json, "", "stop")};
+            return r;
+        }
+        if (req.body.find("live production coder specialist") != std::string::npos) {
+            const int cn = ++coder_calls;
+            if (cn == 1) {
+                r.stream_chunks = {make_sse_tool_call_response(
+                    "call_coder_w", "write_file",
+                    R"({"path":"from_prod_coder.txt","content":"LIVE_PROD_SPECIALIST_OK\n"})")};
+            } else {
+                r.stream_chunks = {make_sse_chat_response(
+                    "Wrote from_prod_coder.txt cleanly.\nMISSION COMPLETE [t-prod]", "", "stop")};
+            }
+            return r;
+        }
+
+        // Manager turns
+        const int mn = ++mgr_calls;
+        if (mn == 1) {
+            r.stream_chunks = {make_sse_tool_call_response(
+                "call_del_1", "delegate_task",
+                R"({"agent_name":"coder","task_id":"t-prod","prompt":"Write LIVE_PROD_SPECIALIST_OK to from_prod_coder.txt"})")};
+        } else {
+            r.stream_chunks = {make_sse_chat_response(
+                "Delegated production coder finished cleanly.", "", "stop")};
+        }
+        return r;
+    });
+
+    // Explicitly run WITHOUT MARMEL_LIVE_TEST in environment!
+    auto run = run_subprocess(
+        bin,
+        {"--raw", "--fresh", "--no-sandbox",
+         "--config", cfg_path.string(),
+         "--url", srv.v1_url(), "--model", "prod-model",
+         "Delegate writing from_prod_coder.txt to coder"},
+        ws.path());
+    ASSERT_EQ(run.exit_code, 0);
+    ASSERT_TRUE(architect_calls.load() >= 1);
+    ASSERT_EQ(coder_calls.load(), 2);
+    ASSERT_EQ(mgr_calls.load(), 2);
+    ASSERT_CONTAINS(run.stdout_text, "Delegated production coder finished cleanly.");
+    ASSERT_EQ(read_file_bytes(ws.path() / "from_prod_coder.txt"), "LIVE_PROD_SPECIALIST_OK\n");
+}
+
 MARMEL_TEST(cli_internal_sandbox_reentry_contract) {
     TempDir ws("cli_sbx_reentry");
     const std::string bin = MARMEL_BINARY_PATH;
