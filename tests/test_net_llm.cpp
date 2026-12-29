@@ -307,15 +307,18 @@ MARMEL_TEST(build_request_does_not_mutate_recovery_only_chat_client_turn_does) {
     ASSERT_EQ(res.reply->content, "done");
     ASSERT_EQ(seen_requests.size(), 2U);
 
-    // Turn 1 had apply_recovery applied (temperature clamped <= 0.5, frequency_penalty bumped > 0)
-    const double t1 = seen_requests[0]["temperature"].as_double(1.0);
+    // Turn 1 had apply_recovery applied (temperature +0.1, frequency_penalty +0.5, enable_thinking=false)
+    const double t1 = seen_requests[0]["temperature"].as_double(0.0);
     const double fp1 = seen_requests[0]["frequency_penalty"].as_double(0.0);
-    ASSERT_TRUE(t1 <= 0.5001);
-    ASSERT_TRUE(fp1 > 0.0);
+    ASSERT_TRUE(std::fabs(t1 - 0.95) < 1e-3);
+    ASSERT_TRUE(std::fabs(fp1 - 0.5) < 1e-3);
+    ASSERT_FALSE(seen_requests[0]["enable_thinking"].as_bool(true));
 
     // Turn 2 (after empty-production nudge) restored base sampling params
     const double t2 = seen_requests[1]["temperature"].as_double(0.0);
+    const double fp2 = seen_requests[1]["frequency_penalty"].as_double(1.0);
     ASSERT_TRUE(std::fabs(t2 - 0.85) < 1e-3);
+    ASSERT_TRUE(std::fabs(fp2 - 0.0) < 1e-3);
 }
 
 MARMEL_TEST(chat_stream_resumable_fallback_continuation_on_resume_error) {
@@ -437,10 +440,14 @@ MARMEL_TEST(chat_client_explicit_watchdogs_initial_stall_and_overall) {
         auto res = c.chat(req);
         ASSERT_FALSE(res.is_ok());
         ASSERT_TRUE(res.error.has_value());
-        ASSERT_EQ(res.error->kind, ChatErrorKind::StallTimeout);
+        // Mid-stream stall wraps StallTimeout into non-retryable Interrupted preserving partial deltas
+        ASSERT_EQ(res.error->kind, ChatErrorKind::Interrupted);
+        ASSERT_EQ(res.error->deltas, 1U);
+        ASSERT_CONTAINS(res.error->detail, "stream stalled");
     }
 
-    // 3. Overall watchdog (ReadTimeout, NOT generic Transport!) while chunks keep trickling every 250ms
+    // 3. Overall watchdog (ReadTimeout wrapped in Interrupted, NOT generic Transport!)
+    //    while chunks keep trickling every 250ms
     MockHttpServer srv_overall([](const HttpRequest&) -> HttpResponse {
         HttpResponse r;
         r.status = 200;
@@ -466,7 +473,9 @@ MARMEL_TEST(chat_client_explicit_watchdogs_initial_stall_and_overall) {
         auto res = c.chat(req);
         ASSERT_FALSE(res.is_ok());
         ASSERT_TRUE(res.error.has_value());
-        ASSERT_EQ(res.error->kind, ChatErrorKind::ReadTimeout);
+        ASSERT_EQ(res.error->kind, ChatErrorKind::Interrupted);
+        ASSERT_TRUE(res.error->deltas >= 1U);
+        ASSERT_CONTAINS(res.error->detail, "read timeout");
     }
 }
 

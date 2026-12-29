@@ -364,13 +364,15 @@ MARMEL_TEST(workspace_rotate_log_file_generations_and_threshold) {
     ASSERT_TRUE(std::filesystem::exists(log_path));
     ASSERT_FALSE(std::filesystem::exists(harness::workspace::backup_path(log_path, 1)));
 
-    // Exceed threshold across 4 generations -> .1, .2, .3 kept; .4 never created
+    // Exceed threshold across 4 generations -> .1, .2, .3 kept; .4 never created;
+    // active log is rotated and recreated as a fresh 0-byte file.
     for (int gen = 1; gen <= 4; ++gen) {
         std::ofstream ofs(log_path);
         ofs << "generation-" << gen << "-" << std::string(100, 'X');
         ofs.close();
         harness::workspace::rotate_log_file(log_path, 64, 3);
-        ASSERT_FALSE(std::filesystem::exists(log_path));
+        ASSERT_TRUE(std::filesystem::exists(log_path));
+        ASSERT_EQ(std::filesystem::file_size(log_path), 0U);
     }
     ASSERT_TRUE(std::filesystem::exists(harness::workspace::backup_path(log_path, 1)));
     ASSERT_TRUE(std::filesystem::exists(harness::workspace::backup_path(log_path, 2)));

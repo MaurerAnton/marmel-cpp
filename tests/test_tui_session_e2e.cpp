@@ -374,7 +374,8 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
 }
 
 MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
-    // Part A: pause_execution stops auto-nudge while plan still has unchecked tasks!
+    // Part A: model-invoked pause_execution is FORBIDDEN (execution control belongs to user),
+    //         so auto-nudge still runs all 5 nudges when plan has pending tasks!
     {
         TempDir ws("session_pause_e2e");
         harness::ScopedWorkspaceRoot ws_guard(ws.path());
@@ -384,8 +385,12 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
         ASSERT_TRUE(plan.create("# Plan\n- [ ] t-001: Pending work awaiting user\n"));
 
         std::atomic<int> calls{0};
-        MockHttpServer srv([&](const HttpRequest&) -> HttpResponse {
+        std::atomic<bool> saw_forbidden_error{false};
+        MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
             const int n = ++calls;
+            if (req.body.find("execution control belongs to the user") != std::string::npos) {
+                saw_forbidden_error.store(true);
+            }
             HttpResponse r;
             r.status = 200;
             r.content_type = "text/event-stream";
@@ -395,7 +400,7 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
                     R"({"reason":"Waiting for user decision on API key"})")};
             } else {
                 r.stream_chunks = {make_sse_chat_response(
-                    "Execution paused — please advise.", "", "stop")};
+                    "Waiting for input.", "", "stop")};
             }
             return r;
         });
@@ -414,8 +419,9 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
 
         auto res = session_runner::run_session(cfg, renderer, std::string("Continue plan"), orch);
         ASSERT_TRUE(res.ok);
-        ASSERT_EQ(calls.load(), 2); // No auto-nudge after pause_execution!
-        ASSERT_CONTAINS(out.str(), "Execution paused");
+        ASSERT_TRUE(saw_forbidden_error.load());
+        // 1 forbidden tool call + 1 idle reply + 5 auto-nudges = 7 backend turns
+        ASSERT_EQ(calls.load(), 7);
         config::clear_active();
     }
 

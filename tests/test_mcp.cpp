@@ -415,7 +415,8 @@ MARMEL_TEST(mcp_http_sse_per_event_timeout_survives_past_total_duration_and_stal
             return resp;
         }
         resp.content_type = "text/event-stream";
-        resp.chunk_delay = std::chrono::milliseconds(900);
+        // Delay well past both request_timeout (500ms) and libcurl's ~1s idle progress tick
+        resp.chunk_delay = std::chrono::milliseconds(2200);
         resp.stream_chunks = {
             "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n"
         };
@@ -423,12 +424,12 @@ MARMEL_TEST(mcp_http_sse_per_event_timeout_survives_past_total_duration_and_stal
     });
 
     auto conn2 = HttpSseConnection::establish(
-        "stall_sse", stall_srv.base_url() + "/mcp", std::chrono::milliseconds(350), &err, 5);
+        "stall_sse", stall_srv.base_url() + "/mcp", std::chrono::milliseconds(500), &err, 5);
     ASSERT_TRUE(conn2 != nullptr);
     err.clear();
     auto stalled = conn2->call_tool("never_replies", Json::object(), &err);
     ASSERT_FALSE(stalled.has_value());
-    ASSERT_CONTAINS(err, "timed out");
+    ASSERT_CONTAINS(err, "timeout");
 }
 
 MARMEL_TEST(mcp_manager_bounded_shutdown_on_hung_stdio_boot_and_mixed_failure) {
