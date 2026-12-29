@@ -1,0 +1,353 @@
+# marmel.toml.example — copy to ./.marmel.toml or ~/.config/marmel/config.toml
+
+# Base URL of the OpenAI-compatible chat completions backend (no trailing slash).
+backend_url = "http://localhost:8000/v1"
+
+# Alternatively, specify multiple backend URLs in priority order (primary -> spillover/fallback).
+# Workers schedule onto the primary host while it has available slots, and spill over to
+# secondary hosts when the primary is busy or unreachable:
+# backend_urls = [
+#     "http://192.168.1.10:8000/v1",
+#     "http://192.168.1.11:8000/v1",
+# ]
+
+# Optional bearer token sent as `Authorization: Bearer <token>`.
+auth_token = ""
+
+# Model identifier to send in the chat request.
+model = "qwen-3.8-27b"
+
+# Sampling parameters.
+temperature = 0.7
+top_p = 0.9
+frequency_penalty = 0.0
+presence_penalty = 0.0
+
+# Token budget for the context window; compaction triggers at 90%.
+max_context_tokens = 8192
+
+# Preserve reasoning/thinking content in the transcript when enabled.
+preserve_thinking = true
+
+# Maximum reasoning/thinking tokens per turn before cutting off runaway reasoning.
+# This is the hard CAP — it cuts a reasoning run that overruns.
+max_thinking_tokens = 32768
+
+# Optional reasoning-effort DIAL sent to the backend ("none", "minimal", "low",
+# "medium", "high" are the documented vocabulary; the value is free-form
+# pass-through, so a backend-specific spelling is forwarded verbatim). Applies to
+# the Manager and to roles that do not override it. Omit it (or leave it blank)
+# and the key is not sent at all. A dial, not a cap: max_thinking_tokens above
+# stays the ceiling, and no effort level derives a thinking budget.
+# reasoning_effort = "medium"
+
+# Timeout (seconds) for a single run_command / PTY invocation.
+# Valid range 1..=300; an out-of-range value is logged and clamped into that range.
+command_timeout_secs = 60
+
+# Absolute wall-clock bound (seconds) on ONE Manager turn: the model request plus
+# the tool calls in its response, so a `delegate_task` call keeps the turn open
+# while the specialist works. Raise it when a legitimate delegation needs longer.
+# Valid range 600..=604800 (10 minutes to 7 days); an out-of-range value is logged
+# and clamped into that range, and the bound is always finite — there is no
+# "unlimited" value. Separate from the fixed 600 s idle watchdog, which stops
+# stalled turns. When this bound is hit, the reason is reported and in-flight work
+# is cancelled.
+manager_turn_hard_cap_secs = 10800
+
+# Set to true to run commands WITHOUT the sandbox (Landlock on Linux, a Seatbelt/
+# SBPL profile that Marmel enforces itself on macOS) — the default is false
+# (fail-closed: commands are sandboxed), and `true` always logs an attributable
+# warning. `MARMEL_DISABLE_SANDBOX=1` remains an equivalent escape hatch.
+sandbox_disabled = false
+
+# Extra paths the sandbox additionally allows read + execute for, on top
+# of the built-in read-only allow-list (/usr, /bin, /lib, /lib64, /opt, /etc,
+# /dev, /proc, /sys, /run, /var, plus the package stores /nix/store and
+# /gnu/store — named explicitly because Landlock resolves symlinks before it
+# matches a rule, so on NixOS or Guix a rule on /bin does not reach the real
+# binary in the store). Shown commented out at its default: [] means the
+# built-in list only, which already covers stock NixOS and Guix. Use this key
+# when your executables resolve somewhere that list does not reach: a custom
+# `store = ...` prefix in nix.conf, a Guix store under another path, or any
+# other read-only toolchain directory. Entries must be ABSOLUTE paths and join
+# the read + execute grant only — never write, and the workspace rule is
+# unchanged. A relative, missing or already-built-in entry is skipped with
+# `warning: ignoring sandbox_extra_readonly_paths entry "...": <reason>`.
+# A non-empty list replaces this field's default instead of appending to it.
+# sandbox_extra_readonly_paths = ["/mnt/nix/store"]  # e.g. nix.conf `store = /mnt/nix/store`
+
+# Number of semantically-identical consecutive turns that trigger cycle breaking.
+max_repetition_threshold = 5
+
+# Enable XML-rescue fallback when the model emits malformed tool calls.
+enable_xml_rescue = true
+
+# UI mode: "tui" (ratatui) or "raw" (plain streaming).
+ui_mode = "tui"
+
+# Git-workflow prompt behaviour: "auto" (autodetect the workspace git state from
+# the filesystem and inject the `## Git workspace state` prompt fragment — the
+# default), "off" (no autodetection and no fragment anywhere) or
+# "enforce_worktree" (the same fragment, but isolated `git worktree` use is
+# stated as REQUIRED for the session rather than preferred). The git guidance
+# written into the role prompts and the `git_workflow` skill applies either way;
+# only the detected-state fragment is gated on this key. The vocabulary is closed
+# and validated when the file is read, so an undocumented spelling is a config
+# parse error rather than an accepted string.
+# git_workflow_policy = "auto"
+
+# ---------------------------------------------------------------------------
+# Session capture / restore (the `.marmel/session/` bundle: manifest.json —
+# written LAST, the commit point — plus manager.json, ui.json and
+# workers/<key>.json). All six keys are top-level, optional, and shown here at
+# their built-in defaults. See docs/session_restore.md.
+# ---------------------------------------------------------------------------
+#
+# Master switch for session capture (bool). Capture-on is the safety property:
+# the environment key MARMEL_SESSION_DISABLE is a ONE-WAY switch — `1`/`true`/
+# `yes`/`on` turns capture OFF, and no environment value can turn it on over an
+# explicit `session_enabled = false` here.
+# session_enabled = true
+#
+# Rehydrate the previous run from the bundle at boot (bool). Default false: a
+# fresh start is the normal behaviour. `--resume` on the command line, or
+# MARMEL_RESUME with a recognized boolean (`1`/`true`/`yes`/`on`), turns it on
+# for one run; `--fresh` always wins and is the escape hatch. A refused restore
+# exits 3 (`session::EXIT_RESTORE_REFUSED`) and starts nothing.
+# session_resume = false
+#
+# Floor in milliseconds between throttled commits (integer). A commit trigger
+# inside this interval is skipped. `MARMEL_SESSION_COMMIT_MIN_MS=<ms>` overrides
+# it for one run; a non-integer value is reported and ignored, never read as 0.
+# session_commit_min_interval_ms = 250
+#
+# Cap on the in-memory per-worker transcript mirror (integer message count).
+# Past the cap the oldest completed records are dropped first, and the number of
+# drops is reported on restore.
+# session_worker_mirror_max_messages = 4000
+#
+# Commit at every landed tool result (bool). `false` keeps the coarser triggers
+# (turn boundary, idle, abort, exit) and drops the per-result ones: fewer writes,
+# coarser crash granularity.
+# session_commit_on_tool_result = true
+#
+# Soft ceiling on total bundle member bytes in bytes (integer; 33554432 = 32 MiB).
+# Crossing it warns once and stops the throttled triggers; the load-bearing
+# commits (exit / abort / panic) still run.
+# session_max_bundle_bytes = 33554432
+
+# Monitoring & resilience harness (repetition detection & loop breaking)
+[monitoring]
+enabled = true
+repetition_threshold = 5
+min_pattern_len = 7
+max_stream_tokens = 32768
+max_thinking_tokens = 32768
+
+# ---------------------------------------------------------------------------
+# Orchestration — Manager + Specialist Subagents (REQ-ORCH-001…005 / SPEC Part 5)
+# ---------------------------------------------------------------------------
+# The Manager (OrchestratorManager) owns planning, delegation, and synthesis. It
+# NEVER performs domain work itself: every unit of domain work is dispatched via
+# `delegate_task`.
+#
+# Each specialist can optionally configure a unique backend_url and auth_token
+# (e.g. routing code generation to a local GPU while delegating validation or
+# generalist tasks to remote cloud models). Unspecified fields fall back to the
+# top-level backend_url and auth_token.
+[orchestration]
+# Fractal delegation depth bound. The Manager is depth 0; each nested
+# `delegate_task` may descend at most this many levels (default 3).
+max_recursion_depth = 3
+
+# Manager-visible MCP servers: the names (the `<name>` keys of the
+# `[mcp_servers.<name>]` tables documented at the foot of this file) whose tools
+# may be advertised to the Manager. This list REPLACES the built-in allowlist
+# rather than appending to it, so it has to name EVERY server the Manager should
+# reach — `mcp_servers = ["kiwix"]` below makes only kiwix visible, and a server
+# not listed here is invisible to the Manager even though it is registered and
+# booted. A specialist never inherits this value; each role block below reads its
+# own `mcp_servers` key. An absent or empty list means the Manager sees no MCP
+# tools at all.
+mcp_servers = ["kiwix"]
+
+# ---------------------------------------------------------------------------
+# Session concurrency — simultaneous LLM sessions per (backend_url, model) pair
+# ---------------------------------------------------------------------------
+# This table is entirely optional: leaving it out (or leaving it empty) meters
+# NOTHING. Concurrent sessions stay unlimited, which is exactly how it behaved
+# before this key existed.
+[orchestration.concurrency]
+# Default cap for every backend URL + model pair. For ONE LOCAL MODEL ON ONE
+# HOST, START AT 1 OR 2 — a single gguf model behind a single server gains no
+# throughput from parallel streams, only queueing, KV-cache pressure, and
+# provider 429s.
+# `0` is never applied: it is reported and fails open to UNLIMITED (a 0 cap
+# would wedge every session against that backend), and it is deliberately not
+# clamped up to 1 either. Usable range: 1..=.
+# max_sessions = 4
+
+# Per-backend overrides keyed by backend_url, living in this same table — which
+# is why the key MUST be quoted: a bare `http://host/v1 = 2` is a TOML syntax
+# error, never a silently dropped key. Trailing slashes and stray whitespace in
+# the key are ignored, so "…/v1" and "…/v1/" are one key exactly as they are one
+# backend on the wire. A typo such as `max_session = 4` can never match a
+# backend, so it is reported as a warning and otherwise does nothing.
+# "http://192.168.50.162:8080/v1" = 2
+# "https://openrouter.ai/api/v1" = 8
+
+# The cap is per backend URL + MODEL, NOT per host: two models behind one host
+# get the cap each, one model reached through two spellings of one URL shares a
+# single cap. Manager turns, specialist turns, validator / fix-loop passes, and
+# JIT prompt-architect turns all draw on that cap — a validator shares its
+# specialist's cap by default, because the validator backend/model falls back to
+# the same pair (give it a `validator_backend_url` / `validator_model` and the
+# audit traffic gets its own cap). The steer arbitrator and the notice
+# evaluation instead use a separate reserved slot and are never queued behind
+# specialist work, so a pair can briefly show at most ONE extra in-flight
+# stream (max_sessions + 1); that is intentional and bounded.
+# A session standing in line for a slot shows as `(Queued n/m)` in the Subagents
+# panel: n is its FIFO position (1 = next in line), m how many sessions are
+# queued for that pair including itself. That wait is bounded to 900 s per
+# backend call — a separate clock from the 1200 s per-stream read timeout — and
+# a queue timeout fails that delegation with an error naming the cap and the
+# backend + model pair.
+
+# Per-specialist tool allowlists, backend endpoints, and model configurations.
+[orchestration.specialists.coder]
+tools = ["delegate_task", "write_file", "replace", "read_file", "run_command", "grep_search", "glob"]
+# Offline reference library for this role (its compiled roster admits `kiwix__*`).
+# Replace-not-append: this list must name every server the role may reach.
+mcp_servers = ["kiwix"]
+model = "deepseek-v4-flash:cloud"
+# Optional unique backend and token for coder:
+# backend_url = "http://localhost:11434/v1"
+# auth_token = ""
+# Optional: set false to disable automated quality-assurance validation
+# enable_validator = false
+# Optional unique validator settings for coder's quality assurance:
+validator_model = "gemma4:cloud"
+# validator_backend_url = "http://localhost:11434/v1"
+# validator_auth_token = ""
+max_validator_iterations = 5
+# Optional: maximum fix-loop rounds per validation pass (default: 200)
+# max_fix_loop_rounds = 200
+# Optional reasoning budget / max thinking tokens override for this specialist:
+# max_thinking_tokens = 8192
+# Optional reasoning-effort dial for this specialist's OWN turns (free-form
+# pass-through — see the top-level note; falls back to the top-level
+# `reasoning_effort` when omitted, and is independent of max_thinking_tokens):
+# reasoning_effort = "high"
+# Optional reasoning-effort dial for this specialist's VALIDATOR passes. It sits
+# next to `validator_model` above and falls back to the top-level
+# `reasoning_effort` — never to this specialist's own value, which belongs to a
+# different model. Cheaper pays off here: a validator runs up to
+# `max_validator_iterations` (default 5) times per task.
+# validator_reasoning_effort = "minimal"
+
+[orchestration.specialists.debugger]
+tools = ["delegate_task", "write_file", "replace", "read_file", "run_command", "grep_search", "glob", "pty_spawn", "pty_write", "pty_read", "pty_close", "pty_list"]
+# Same server, same replace-not-append rule.
+mcp_servers = ["kiwix"]
+model = "deepseek-v4-flash:cloud"
+# backend_url = "http://localhost:11434/v1"
+# enable_validator = false
+validator_model = "gemma4:cloud"
+max_validator_iterations = 5
+
+[orchestration.specialists.researcher]
+tools = ["delegate_task", "read_file", "run_command", "grep_search", "glob"]
+# Offline reference library for this role. Replace-not-append again: this list
+# stands alone, so `["kiwix"]` advertises kiwix tools and nothing else. Add the
+# same line to any other role block that should reach the server.
+mcp_servers = ["kiwix"]
+model = "deepseek-v4-flash:cloud"
+validator_model = "gemma4:cloud"
+max_validator_iterations = 5
+
+[orchestration.specialists.validator]
+tools = ["delegate_task", "write_file", "replace", "read_file", "run_command", "grep_search", "glob"]
+# The auditor prefers its OWN list (this key); with it empty it inherits the
+# validated role's list (validation.rs:428-440) or the planner's
+# (validation.rs:642-645). Naming it here pins kiwix for every audit pass.
+mcp_servers = ["kiwix"]
+model = "gemma4:cloud"
+# backend_url = "http://localhost:11434/v1"
+# auth_token = ""
+
+[orchestration.specialists.generalist]
+tools = ["*"]
+# The wildcard roster goes with every registered server it is named — kiwix here.
+# Replace-not-append, exactly as on `[orchestration]` above.
+mcp_servers = ["kiwix"]
+model = "deepseek-v4-flash:cloud"
+# backend_url = "https://openrouter.ai/api/v1"
+# auth_token = "sk-or-..."
+
+# ---------------------------------------------------------------------------
+# External MCP servers (Model Context Protocol)
+# ---------------------------------------------------------------------------
+# Each entry under `[mcp_servers.<name>]` registers an external MCP server that
+# marmel can connect to. A server must use exactly ONE transport:
+#
+#   * stdio  — spawn a local executable via `command` (+ optional `args`).
+#   * remote — reach an HTTP/SSE endpoint via `url`.
+#
+# A server may NOT set both `command` and `url`; pick the transport that matches
+# the server you are integrating.
+#
+# `env` is optional and only applies to stdio servers: it sets environment
+# variables for the spawned process (e.g. API keys the server needs).
+#
+# Discovered MCP tools are exposed to agents with a `<server_name>__<tool_name>`
+# prefix (e.g. a tool `read_file` from server `filesystem` appears as
+# `filesystem__read_file`). This prefix prevents name collisions when multiple
+# servers expose tools with the same name. The prefix is stripped automatically
+# before the call is sent to the MCP server, so the server always receives the
+# original unprefixed tool name.
+#
+# The legal keys of a server table are `command`, `args`, `env`, `url`,
+# `prompt`, `idle_timeout_secs` and `request_timeout_secs`: exactly one transport
+# per server — `command` wins when both `command` and `url` are set. `prompt` is
+# optional free-form text injected into the system prompt of every agent allowed
+# to use that server (it also accepts the aliases `instructions` and `system_prompt`);
+# none of the three examples below set it.
+
+# Example 1 — local stdio server (spawns `npx`).
+[mcp_servers.filesystem]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+# env = { SOME_API_KEY = "..." }
+
+# Example 2 — remote/external HTTP/SSE server (reached over the network).
+[mcp_servers.remote]
+url = "https://example.com/mcp"
+
+# Example 3 — the offline reference library built in this workspace, registered
+# under the server name `kiwix` (a legal name: `[A-Za-z0-9_-]+`, no `__`, and it
+# owns no built-in namespace, so `mcp_registration_verdict` accepts it). This one
+# is ready to use as written, and the allowlists above already name it, so its
+# six tools arrive as `kiwix__search`, `kiwix__read_article`,
+# `kiwix__list_archives`, `kiwix__list_articles`, `kiwix__index_archive` and
+# `kiwix__get_archive_info`.
+[mcp_servers.kiwix]
+command = "/home/fredrik/marmel/wip/target/release/zim-search"
+args = ["mcp", "--kiwix-dir", "/mnt/extradisk/kiwix", "--index", "/mnt/extradisk/kiwixidx"]
+
+# Build the binary BEFORE registering it — the path above is what that build
+# produces, and there is no separate install step because `crates/zim-search` is
+# a workspace member, so every artifact lands in the shared `wip/target/`:
+#   cargo build --release -p zim-search        # run from the `wip/` root
+# A missing or non-executable `command` is not fatal: it logs
+# `Failed to start MCP server 'kiwix': …` and the run continues without it. Boot
+# is startup-only (main.rs:80-84) — the child is spawned once, speaks MCP as
+# synchronous line-delimited JSON-RPC 2.0 over stdio, and is never respawned.
+#
+# OPERATIONAL NOTE: an MCP request runs against the transport deadline shared by
+# the stdio line read and the SSE event read (`DEFAULT_MCP_REQUEST_TIMEOUT`, 180 s).
+# This can be configured per server via `request_timeout_secs = <seconds>`
+# (or aliases `timeout_secs` / `timeout`). For long-running operations like
+# cold whole-archive indexing, configure `request_timeout_secs` accordingly or
+# pre-build the index out of band:
+#   wip/target/release/zim-search index /mnt/extradisk/kiwix --index /mnt/extradisk/kiwixidx

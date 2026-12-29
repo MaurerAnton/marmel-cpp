@@ -1,0 +1,185 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux-gcc:
+    name: Linux GCC (Build & Test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build ccache libcurl4-openssl-dev libssl-dev \
+            libpcre2-dev zlib1g-dev liblzma-dev libzstd-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DMARMEL_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Run unit & integration tests
+        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 300
+
+      - name: Smoke CLI binaries
+        run: |
+          ./build/marmel --help
+          if [ -x ./build/crates/zim-search/zim-search ]; then
+            ./build/crates/zim-search/zim-search --help
+          fi
+
+  build-linux-clang-san:
+    name: Linux Clang + ASan/UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang ninja-build libcurl4-openssl-dev libssl-dev \
+            libpcre2-dev zlib1g-dev liblzma-dev libzstd-dev
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DMARMEL_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Run tests under ASan/UBSan
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)" --timeout 300
+
+  build-macos:
+    name: macOS Clang (Seatbelt + Build & Test)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install ninja pkg-config openssl@3 pcre2 zstd xz
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix openssl@3)" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+
+      - name: Build
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run unit & integration tests
+        run: ctest --test-dir build --output-on-failure --parallel "$(sysctl -n hw.ncpu)" --timeout 300
+
+      - name: Smoke CLI binaries
+        run: |
+          ./build/marmel --help
+          if [ -x ./build/crates/zim-search/zim-search ]; then
+            ./build/crates/zim-search/zim-search --help
+          fi
+
+  no-trust-store:
+    name: No-trust-store guard (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build libcurl4-openssl-dev libssl-dev \
+            libpcre2-dev zlib1g-dev liblzma-dev libzstd-dev
+
+      - name: Build marmel binary
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMARMEL_BUILD_TESTS=OFF
+          cmake --build build --target marmel -j"$(nproc)"
+
+      - name: Verify non-fatal warning when TLS trust store is absent
+        run: |
+          set +e
+          OUT=$(SSL_CERT_FILE=/nonexistent/cacert.pem SSL_CERT_DIR=/nonexistent/certs \
+            CURL_CA_BUNDLE=/nonexistent/cacert.pem \
+            ./build/marmel --raw --fresh --url http://127.0.0.1:9/v1 "ping" </dev/null 2>&1)
+          RC=$?
+          set -e
+          echo "$OUT"
+          if [ "$RC" -ge 128 ]; then
+            echo "Process crashed with signal exit code $RC"
+            exit 1
+          fi
+          echo "$OUT" | grep -qi "ca-certificates" || { echo "Missing ca-certificates hint"; exit 1; }
+          echo "$OUT" | grep -q "SSL_CERT_FILE" || { echo "Missing SSL_CERT_FILE hint"; exit 1; }
+          echo "$OUT" | grep -q "SSL_CERT_DIR" || { echo "Missing SSL_CERT_DIR hint"; exit 1; }
+          echo "Non-fatal missing TLS trust store guard verified."
+
+  parity-and-audit:
+    name: LOC Parity & Repository Audit
+    runs-on: ubuntu-latest
+    needs: [build-linux-gcc]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify English-only repository (no Cyrillic characters)
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib, re, sys
+          bad = []
+          pat = re.compile(r'[\u0400-\u04FF]')
+          for p in pathlib.Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts:
+                  continue
+              try:
+                  txt = p.read_text(encoding='utf-8')
+              except Exception:
+                  continue
+              if pat.search(txt):
+                  bad.append(str(p))
+          if bad:
+              print("Cyrillic characters found in:", bad)
+              sys.exit(1)
+          print("English-only check passed.")
+          PYEOF
+
+      - name: Verify prompts match upstream verbatim
+        run: |
+          git clone --quiet --depth 1 https://github.com/Na1w/marmel.git upstream
+          diff -ru upstream/prompts prompts
+          echo "All prompts match upstream verbatim."
+
+      - name: Run LOC parity report
+        run: |
+          bash scripts/parity.sh upstream . | tee parity.md
+          cat parity.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload LOC parity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: loc-parity-report
+          path: parity.md

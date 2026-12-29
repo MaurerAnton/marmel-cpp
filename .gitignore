@@ -1,24 +1,38 @@
-# Build outputs
+# Build directories & CMake artifacts
 build/
+build-*/
 cmake-build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+Testing/
 *.o
+*.obj
 *.a
+*.so
+*.dylib
+*.dll
+*.exe
 
-# Binaries (anchored: must not match include/marmel/)
-/marmel
-/marmel_tests
-
-# Workspace runtime (created by runs)
-/.marmel/
-.marmel
-*.log
-*.log.1
-*.log.2
-*.log.3
+# Marmel runtime state & local configs
+.marmel/
+.marmel.old*/
+.kvaser/
+.session_*.json
+forced_phase.txt
+marmel.toml
+config.toml
 debug.log
 
-# Temp / editor
-*.tmp
-*.swp
-*~
+# ZIM index artifacts
+*.idx.bin
+.fastembed_cache/
+
+# Editor / OS
 .DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
