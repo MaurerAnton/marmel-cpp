@@ -40,15 +40,11 @@ using namespace marmel::test;
 namespace {
 
 KeyEvent make_ctrl_key(char c) {
-    KeyEvent k = KeyEvent::character(static_cast<char32_t>(c));
-    k.modifiers = static_cast<std::uint8_t>(KeyMod::Ctrl);
-    return k;
+    return KeyEvent::ctrl(c);
 }
 
 KeyEvent make_f_key(std::uint8_t n) {
-    KeyEvent k = KeyEvent::special(KeyCodeKind::F);
-    k.f_num = n;
-    return k;
+    return KeyEvent::fn_key(n);
 }
 
 void type_and_submit(TuiRenderer& tui, std::string_view text, std::optional<std::string>* out = nullptr) {
@@ -333,7 +329,7 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     config::Config cfg;
     cfg.backend_url = srv.v1_url();
     cfg.model = "lifecycle-model";
-    cfg.validation.enabled = false;
+    cfg.orchestration.specialists["coder"].enable_validator = false;
     cfg.session_enabled = true;
     config::set_active(cfg);
     session_runner::set_resume_request(false, true);

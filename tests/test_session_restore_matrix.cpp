@@ -266,15 +266,15 @@ MARMEL_TEST(normalization_n0_through_n6_comprehensive_matrix) {
     // [0]=system, [1]=user(goal), [2]=assistant(tc_a, tc_b),
     // [3]=tool(tc_a), [4]=tool(tc_b, ABORTED), [5]=user(mid-stream user note)
     ASSERT_EQ(msgs.size(), 6U);
-    ASSERT_EQ(msgs[0].role, MessageRole::System);
-    ASSERT_EQ(msgs[1].role, MessageRole::User);
-    ASSERT_EQ(msgs[2].role, MessageRole::Assistant);
-    ASSERT_EQ(msgs[3].role, MessageRole::Tool);
+    ASSERT_EQ(msgs[0].role, MessageRecordRole::System);
+    ASSERT_EQ(msgs[1].role, MessageRecordRole::User);
+    ASSERT_EQ(msgs[2].role, MessageRecordRole::Assistant);
+    ASSERT_EQ(msgs[3].role, MessageRecordRole::Tool);
     ASSERT_EQ(msgs[3].tool_call_id, "tc_a");
-    ASSERT_EQ(msgs[4].role, MessageRole::Tool);
+    ASSERT_EQ(msgs[4].role, MessageRecordRole::Tool);
     ASSERT_EQ(msgs[4].tool_call_id, "tc_b");
     ASSERT_EQ(msgs[4].content.value_or(""), std::string(manager::ABORTED_TOOL_RESULT));
-    ASSERT_EQ(msgs[5].role, MessageRole::User);
+    ASSERT_EQ(msgs[5].role, MessageRecordRole::User);
     ASSERT_EQ(msgs[5].content.value_or(""), "mid-stream user note");
 
     // Running normalize a second time is strictly a no-op!
@@ -334,7 +334,7 @@ MARMEL_TEST(worker_journal_cap_truncation_seed_fallback_and_ring_cap) {
     dc.function_name = "run_command";
     dc.arguments = R"({"command":"make"})";
     dc.dispatched = true;
-    intr.dangling = DanglingToolCallState::dangling({dc});
+    intr.dangling = DanglingToolCallState{DanglingStateKind::Dangling, {dc}};
     workers.push_back(intr);
 
     IdentityFloors floors{100, 50, 25};

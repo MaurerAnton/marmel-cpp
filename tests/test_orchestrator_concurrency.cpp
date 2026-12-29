@@ -133,8 +133,8 @@ MARMEL_TEST(preemption_ack_timeout_never_cancels_healthy_stream_and_abort_matchi
     ASSERT_TRUE(held.is_ok());
 
     async::CancelToken slow_tok;
-    auto slow_sink = preemption::PreemptibleStreamSink::register_stream(
-        "coder-t-slow", "m-slow", slow_tok);
+    auto slow_sink = preemption::PreemptibleStreamSink::register_full(
+        "coder-t-slow", std::string("coder"), std::string("t-slow"), slow_tok, "m-slow");
 
     // Nobody calls poll_control() on slow_sink, so ACK deadline expires!
     // Upstream invariant: NEVER cancel slow_tok on ACK timeout; preserve it as running_count() == 1!
@@ -195,7 +195,7 @@ MARMEL_TEST(workers_dual_filter_cancel_and_completed_ring_cap_eviction) {
         insert_restored_worker(std::move(e));
     }
     const auto all_after = list_all_workers();
-    ASSERT_TRUE(all_after.size() <= MAX_COMPLETED_WORKERS);
+    ASSERT_TRUE(all_after.size() <= 20U);
     clear_all_workers_for_test();
 }
 

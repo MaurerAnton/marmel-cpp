@@ -330,8 +330,8 @@ MARMEL_TEST(validation_abort_returns_clean_outcome_and_multi_round_specialist_li
     config::Config cfg;
     cfg.backend_url = srv.v1_url();
     cfg.model = "multi-round-model";
-    cfg.validation.enabled = true;
-    cfg.validation.max_rounds = 3;
+    cfg.orchestration.specialists["coder"].enable_validator = true;
+    cfg.orchestration.specialists["coder"].max_validator_iterations = 3;
     config::set_active(cfg);
 
     IsolatedContext ictx;

@@ -59,7 +59,8 @@ MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
     TempDir non_git("nongit_ws");
     auto ng = workspace::detect_git_workspace(non_git.path());
     ASSERT_FALSE(ng.is_git_repo);
-    ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::Default).empty());
+    ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::Auto).empty());
+    ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::Off).empty());
     ASSERT_TRUE(config::git_prompt_block(ng, config::GitWorkflowPolicy::EnforceWorktree).empty());
 
     // 2. Real git repo + commit with "Marmel Coder" identity + linked git worktree!
@@ -89,15 +90,15 @@ MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
     ASSERT_TRUE(detected_wt.worktree_count.has_value());
     ASSERT_EQ(*detected_wt.worktree_count, 2U);
 
-    // All 3 git workflow policies render distinct prompt guidance on a git repo
-    const std::string p_default = config::git_prompt_block(detected, config::GitWorkflowPolicy::Default);
-    const std::string p_commit = config::git_prompt_block(detected, config::GitWorkflowPolicy::CommitAfterTask);
+    // All 3 git workflow policies behave as specified on a git repo
+    const std::string p_auto = config::git_prompt_block(detected, config::GitWorkflowPolicy::Auto);
+    const std::string p_off = config::git_prompt_block(detected, config::GitWorkflowPolicy::Off);
     const std::string p_worktree = config::git_prompt_block(detected, config::GitWorkflowPolicy::EnforceWorktree);
-    ASSERT_FALSE(p_default.empty());
-    ASSERT_FALSE(p_commit.empty());
+    ASSERT_FALSE(p_auto.empty());
+    ASSERT_TRUE(p_off.empty());
     ASSERT_FALSE(p_worktree.empty());
     ASSERT_CONTAINS(p_worktree, "worktree");
-    ASSERT_NE(p_commit, p_worktree);
+    ASSERT_NE(p_auto, p_worktree);
 }
 
 MARMEL_TEST(macos_sbpl_profile_security_denies_and_escaping) {
