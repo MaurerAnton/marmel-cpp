@@ -161,24 +161,6 @@ std::string process_ending_debug(const ProcessEnding& ending) {
     return "InProgress";
 }
 
-std::string trim_lower_ascii(std::string_view s) {
-    std::size_t start = 0;
-    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
-        ++start;
-    }
-    std::size_t end = s.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) {
-        --end;
-    }
-    std::string out;
-    out.reserve(end - start);
-    for (std::size_t i = start; i < end; ++i) {
-        const unsigned char ch = static_cast<unsigned char>(s[i]);
-        out.push_back(static_cast<char>(std::tolower(ch)));
-    }
-    return out;
-}
-
 bool starts_with(std::string_view s, std::string_view prefix) noexcept {
     return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
 }

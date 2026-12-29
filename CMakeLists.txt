@@ -246,6 +246,30 @@ if(MARMEL_BUILD_TESTS)
     marmel_add_test(test_agents_validation tests/test_agents_validation.cpp)
     marmel_add_test(test_manager_session tests/test_manager_session.cpp)
     marmel_add_test(test_ui_tui tests/test_ui_tui.cpp)
+    marmel_add_test(test_session_restore_matrix tests/test_session_restore_matrix.cpp)
+    marmel_add_test(test_validation_and_roles tests/test_validation_and_roles.cpp)
+    marmel_add_test(test_orchestrator_concurrency tests/test_orchestrator_concurrency.cpp)
+    marmel_add_test(test_tui_session_e2e tests/test_tui_session_e2e.cpp)
+    marmel_add_test(test_harness_git_seatbelt tests/test_harness_git_seatbelt.cpp)
+
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_e2e.cpp")
+        add_executable(test_cli_e2e tests/test_cli_e2e.cpp)
+        target_link_libraries(test_cli_e2e PRIVATE marmel_test_common)
+        add_dependencies(test_cli_e2e marmel)
+        target_compile_definitions(test_cli_e2e PRIVATE
+            MARMEL_BINARY_PATH="$<TARGET_FILE:marmel>"
+            MARMEL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        )
+        if(MARMEL_BUILD_ZIM_SEARCH AND TARGET zim_search_lib AND TARGET zim-search)
+            target_link_libraries(test_cli_e2e PRIVATE zim_search_lib)
+            add_dependencies(test_cli_e2e zim-search)
+            target_compile_definitions(test_cli_e2e PRIVATE
+                MARMEL_HAVE_ZIM_SEARCH=1
+                ZIM_SEARCH_BINARY_PATH="$<TARGET_FILE:zim-search>"
+            )
+        endif()
+        add_test(NAME test_cli_e2e COMMAND test_cli_e2e)
+    endif()
 
     if(MARMEL_BUILD_ZIM_SEARCH AND TARGET zim_search_lib AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/crates/zim-search/tests/test_zim_search.cpp")
         add_executable(test_zim_search crates/zim-search/tests/test_zim_search.cpp)

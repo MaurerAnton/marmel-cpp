@@ -8,6 +8,7 @@
 #include "common/test_scratch.hpp"
 
 #include <array>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -177,6 +178,96 @@ MARMEL_TEST(zim_bm25_semantic_hybrid_manager_and_mcp) {
     // Web UI HTML builder
     std::string html = build_web_ui_html(library_supports_semantic(mgr));
     ASSERT_CONTAINS(html, "<html");
+}
+
+MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
+    TempDir tmp("zim_multi_scope");
+    auto zim_dir = tmp.path() / "zims";
+    auto idx_dir = tmp.path() / "indexes";
+    std::filesystem::create_directories(zim_dir);
+    std::filesystem::create_directories(idx_dir);
+
+    // Archive 1: 40 generated physics articles (exercises multi-cluster & pagination)
+    std::vector<ZimWriteEntry> phys_entries;
+    for (int i = 0; i < 40; ++i) {
+        phys_entries.push_back(ZimWriteEntry{
+            'C',
+            "A/Particle_" + std::to_string(i),
+            "Particle Physics Topic " + std::to_string(i),
+            "text/html",
+            "<html><body><h1>Particle " + std::to_string(i) + "</h1><p>Quantum chromodynamics boson lepton decay mode " +
+                std::to_string(i) + " observed at collider detector.</p></body></html>",
+            std::nullopt,
+        });
+    }
+    ZimWriteOptions phys_opts;
+    phys_opts.compression = "zstd";
+    phys_opts.metadata = {{"Title", "Particle Physics"}, {"Language", "eng"}};
+    ZimWriter::write(zim_dir / "physics.zim", phys_entries, phys_opts);
+
+    // Archive 2: math archive
+    ZimWriteOptions math_opts;
+    math_opts.compression = "zlib";
+    math_opts.metadata = {{"Title", "Pure Mathematics"}, {"Language", "eng"}};
+    ZimWriter::write(
+        zim_dir / "math.zim",
+        {
+            ZimWriteEntry{
+                'C',
+                "A/Topology",
+                "Algebraic Topology",
+                "text/html",
+                "<html><body><h1>Algebraic Topology</h1><p>Homology groups and fundamental group invariants.</p></body></html>",
+                std::nullopt,
+            },
+        },
+        math_opts);
+
+    ArchiveManager mgr(zim_dir, idx_dir);
+    mgr.set_embedder(std::make_shared<MockEmbedder>(32));
+
+    // SemanticScope::only("physics") builds vectors ONLY for physics, BM25-only for math!
+    SemanticScope scope = SemanticScope::only({"physics"});
+    ASSERT_TRUE(mgr.semantic_in_scope("physics", scope));
+    ASSERT_FALSE(mgr.semantic_in_scope("math", scope));
+
+    SemanticOptions sopts;
+    sopts.lead_only = true;
+    const size_t total_chunks = mgr.ensure_all_indexed(scope, sopts);
+    ASSERT_TRUE(total_chunks >= 41U);
+
+    // Physics has usable vectors (Hybrid default), Math is BM25-only!
+    auto phys_eng = mgr.get_search_engine("physics", false);
+    auto math_eng = mgr.get_search_engine("math", false);
+    ASSERT_TRUE(phys_eng != nullptr && phys_eng->has_vectors());
+    ASSERT_TRUE(math_eng != nullptr && !math_eng->has_vectors());
+    ASSERT_EQ(math_eng->default_mode(), SearchMode::BM25);
+
+    // Paginated search across physics (limit 5, offset 0 vs offset 5)
+    auto page1 = mgr.search("physics", "Quantum chromodynamics", SearchMode::BM25, 0, 5, false);
+    auto page2 = mgr.search("physics", "Quantum chromodynamics", SearchMode::BM25, 5, 5, false);
+    ASSERT_EQ(page1.results.size(), 5U);
+    ASSERT_TRUE(page1.has_more);
+    ASSERT_EQ(page2.results.size(), 5U);
+    ASSERT_NE(page1.results[0].result.article_url, page2.results[0].result.article_url);
+
+    // Cross-archive search (archive == nullopt) finds math article cleanly
+    auto cross = mgr.search(std::nullopt, "Homology groups", SearchMode::BM25, 0, 5, false);
+    ASSERT_FALSE(cross.results.empty());
+    ASSERT_EQ(cross.results[0].archive, "math");
+    ASSERT_EQ(cross.results[0].result.title, "Algebraic Topology");
+
+    // Paginated article listing with filter
+    auto list_pg = mgr.list_articles_paginated("physics", std::string_view("Particle_1"), 0, 10);
+    ASSERT_FALSE(list_pg.entries.empty());
+
+    // Corrupt ZIM magic must throw cleanly rather than segfaulting
+    const auto bad_zim = tmp.path() / "corrupt.zim";
+    {
+        std::ofstream ofs(bad_zim, std::ios::binary);
+        ofs << "NOT_A_VALID_ZIM_HEADER_BYTES_00000000000000000000000000000000000000000000000000000000";
+    }
+    ASSERT_THROWS(ZimArchive::open(bad_zim), std::exception);
 }
 
 MARMEL_TEST_MAIN()

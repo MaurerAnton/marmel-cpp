@@ -431,7 +431,7 @@ ArbitrationRunResult run_steering_arbitration(
         orchestrator::SteerOutcome out;
         if (client) {
             preempt_guard = orchestrator::preemption::preempt_conflicting_stream_on_backend(
-                client->base_url(), client->model(), effective_msg);
+                client->backend_url(), client->model(), effective_msg);
             out = orchestrator::steer::arbitrate_steer_context_stream(
                 *client, sctx, has_active, on_chunk, stats, nullptr);
         }
