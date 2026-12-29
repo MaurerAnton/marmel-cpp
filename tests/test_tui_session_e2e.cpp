@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -287,38 +288,51 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     manager::TurnWatchdog wd(std::chrono::seconds(10), std::chrono::seconds(5));
     ASSERT_TRUE(wd.time_to_idle_limit() > std::chrono::seconds(7));
 
-    // 3. Multi-turn Manager E2E over MockHttpServer:
-    //    Turn 1: Manager calls create_plan with 1 no-validate task [t-001]
-    //    Turn 2: Manager calls delegate_task(coder, t-001)
-    //    Turn 3 (specialist): calls write_file("deliverable.txt", "DONE")
-    //    Turn 4 (specialist): replies "MISSION COMPLETE [t-001]"
-    //    Turn 5 (Manager, after auto check-off & all-tasks-COMPLETE notice): calls archive_current_plan
-    //    Turn 6 (Manager): delivers final synthesis
-    std::atomic<int> req_idx{0};
-    bool saw_all_complete_notice = false;
+    // 3. Multi-turn Manager -> live Coder specialist -> check-off -> archive E2E over MockHttpServer!
+    // Enable MARMEL_LIVE_TEST so delegate_task executes the full live specialist fix-loop!
+    struct LiveTestEnvGuard {
+        LiveTestEnvGuard() { ::setenv("MARMEL_LIVE_TEST", "1", 1); }
+        ~LiveTestEnvGuard() { ::unsetenv("MARMEL_LIVE_TEST"); }
+    } live_env_guard;
+
+    std::atomic<int> mgr_turn{0};
+    std::atomic<int> spec_turn{0};
+    std::atomic<bool> saw_all_complete_notice{false};
     MockHttpServer srv([&](const HttpRequest& req) -> HttpResponse {
-        const int n = ++req_idx;
         HttpResponse r;
         r.status = 200;
         r.content_type = "text/event-stream";
-        if (n == 1) {
+
+        if (req.body.find("All execution plan tasks are now COMPLETE") != std::string::npos) {
+            saw_all_complete_notice.store(true);
+        }
+
+        // Distinguish specialist turn (receives "Write deliverable.txt containing DONE" as user goal
+        // and has write_file in tools) from Manager turn (has delegate_task in tools).
+        const bool is_manager = req.body.find("\"delegate_task\"") != std::string::npos;
+        if (!is_manager) {
+            const int st = ++spec_turn;
+            if (st == 1) {
+                r.stream_chunks = {make_sse_tool_call_response(
+                    "spec_1", "write_file",
+                    R"({"path":"deliverable.txt","content":"DONE\n"})")};
+            } else {
+                r.stream_chunks = {make_sse_chat_response(
+                    "Created deliverable.txt.\nMISSION COMPLETE [t-001]")};
+            }
+            return r;
+        }
+
+        const int mt = ++mgr_turn;
+        if (mt == 1) {
             r.stream_chunks = {make_sse_tool_call_response(
                 "mgr_1", "create_plan",
                 R"({"plan_markdown":"# Execution Plan\n- [ ] t-001: Create deliverable.txt (no-validate) (coder)\n"})")};
-        } else if (n == 2) {
+        } else if (mt == 2) {
             r.stream_chunks = {make_sse_tool_call_response(
                 "mgr_2", "delegate_task",
                 R"({"agent_name":"coder","task_id":"t-001","prompt":"Write deliverable.txt containing DONE"})")};
-        } else if (n == 3) {
-            r.stream_chunks = {make_sse_tool_call_response(
-                "spec_1", "write_file",
-                R"({"path":"deliverable.txt","content":"DONE\n"})")};
-        } else if (n == 4) {
-            r.stream_chunks = {make_sse_chat_response("Created deliverable.txt.\nMISSION COMPLETE [t-001]")};
-        } else if (n == 5) {
-            if (req.body.find("All execution plan tasks are now COMPLETE") != std::string::npos) {
-                saw_all_complete_notice = true;
-            }
+        } else if (mt == 3) {
             r.stream_chunks = {make_sse_tool_call_response(
                 "mgr_3", "archive_current_plan", R"({})")};
         } else {
@@ -345,7 +359,7 @@ MARMEL_TEST(session_e2e_plan_delegate_checkoff_archive_and_deadline_wording) {
     auto res = session_runner::run_session(
         cfg, renderer, std::string("Create deliverable.txt via plan"), orch);
     ASSERT_TRUE(res.ok);
-    ASSERT_TRUE(saw_all_complete_notice);
+    ASSERT_TRUE(saw_all_complete_notice.load());
     ASSERT_CONTAINS(raw_out.str(), "Plan completed and archived cleanly.");
     ASSERT_TRUE(std::filesystem::exists(ws.path() / "deliverable.txt"));
 
