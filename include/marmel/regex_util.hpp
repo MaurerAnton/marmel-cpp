@@ -65,8 +65,9 @@ public:
     /// Escape all regex metacharacters in literal text.
     static std::string escape(std::string_view literal);
 
-private:
     struct Impl;
+
+private:
     std::string pattern_;
     std::unique_ptr<Impl> impl_;
 };

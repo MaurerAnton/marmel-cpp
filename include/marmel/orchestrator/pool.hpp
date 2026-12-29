@@ -182,8 +182,9 @@ public:
     void release_session_permit();
     void release_reserve_permit();
 
-private:
     struct Impl;
+
+private:
     PoolKey key_;
     std::size_t limit_;
     std::unique_ptr<Impl> impl_;

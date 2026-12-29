@@ -55,8 +55,9 @@ public:
     const std::string& model() const noexcept { return model_; }
     std::uint64_t id() const noexcept { return id_; }
 
-private:
     struct State;
+
+private:
     std::uint64_t id_ = 0;
     StreamIdentity identity_;
     std::string model_;

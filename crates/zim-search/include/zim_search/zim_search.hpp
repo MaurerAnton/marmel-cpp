@@ -383,9 +383,10 @@ public:
 
     size_t commit();
 
+    struct State;
+
 private:
     std::filesystem::path output_dir_;
-    struct State;
     std::unique_ptr<State> state_;
 };
 
