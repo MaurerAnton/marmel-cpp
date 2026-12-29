@@ -721,6 +721,14 @@ DispatchOutcome dispatch_specialist(const ToolInvocation& inv,
                        "create_plan requires a `plan_markdown` or `plan` string argument"),
                    std::nullopt};
         }
+    } else if (canon == tool_names::TOOL_ARCHIVE_PLAN) {
+        res = plan::archive_plan();
+    } else if (canon == tool_names::TOOL_PAUSE_EXECUTION) {
+        res = plan::handle_pause_execution(inv.arguments);
+    } else if (canon == tool_names::TOOL_PAUSE_SUBAGENT) {
+        res = plan::control_subagent(inv.arguments, true);
+    } else if (canon == tool_names::TOOL_RESUME_SUBAGENT) {
+        res = plan::control_subagent(inv.arguments, false);
     } else if (canon == tool_names::TOOL_READ_FILE || canon == tool_names::TERMINAL_READ_FILE) {
         res = fs::read_file(inv.arguments);
     } else if (canon == tool_names::TOOL_WRITE_FILE || canon == tool_names::TERMINAL_WRITE_FILE) {

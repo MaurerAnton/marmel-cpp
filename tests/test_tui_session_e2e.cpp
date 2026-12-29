@@ -408,6 +408,7 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
         config::Config cfg;
         cfg.backend_url = srv.v1_url();
         cfg.model = "mgr-model";
+        cfg.max_context_tokens = 65536;
         cfg.session_enabled = false;
         config::set_active(cfg);
         session_runner::set_resume_request(false, true);
@@ -420,6 +421,7 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
         auto res = session_runner::run_session(cfg, renderer, std::string("Continue plan"), orch);
         ASSERT_TRUE(res.ok);
         ASSERT_TRUE(saw_forbidden_error.load());
+        ASSERT_CONTAINS(out.str(), "execution control belongs to the user");
         // 1 forbidden tool call + 1 idle reply + 5 auto-nudges = 7 backend turns
         ASSERT_EQ(calls.load(), 7);
         config::clear_active();
@@ -456,6 +458,7 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
         config::Config cfg;
         cfg.backend_url = srv.v1_url();
         cfg.model = "mgr-model";
+        cfg.max_context_tokens = 65536;
         cfg.session_enabled = false;
         config::set_active(cfg);
         session_runner::set_resume_request(false, true);
@@ -493,6 +496,7 @@ MARMEL_TEST(session_pause_execution_rebirth_guard_and_turn_cap_e2e) {
         config::Config cfg;
         cfg.backend_url = srv.v1_url();
         cfg.model = "mgr-model";
+        cfg.max_context_tokens = 65536;
         cfg.session_enabled = false;
         config::set_active(cfg);
         session_runner::set_resume_request(false, true);
