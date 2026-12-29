@@ -526,13 +526,12 @@ types::ToolCall ToolCallRecord::into_wire() const {
 
 bool ToolCallRecord::is_malformed() const {
     auto parsed = Json::try_parse(function.arguments);
-    if (parsed.has_value() && parsed->is_object()) {
-        const Json* err_field = parsed->get("_error");
-        if (err_field && err_field->is_string() && err_field->as_string() == "malformed_arguments") {
-            return true;
-        }
+    if (!parsed.has_value() || !parsed->is_object()) {
+        return true;
     }
-    return false;
+    const Json* err_field = parsed->get("_error");
+    return err_field != nullptr && err_field->is_string() &&
+           err_field->as_string() == "malformed_arguments";
 }
 
 MessageRecord MessageRecord::from_wire(const types::Message& msg) {

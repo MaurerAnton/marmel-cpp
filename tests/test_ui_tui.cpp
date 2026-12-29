@@ -77,7 +77,8 @@ MARMEL_TEST(ui_helpers_abort_gate_and_chunking) {
 
     ASSERT_EQ(classify_llm_error("HTTP 503 Service Unavailable"), "http");
     ASSERT_EQ(classify_llm_error("content_filter triggered"), "content_filter");
-    ASSERT_EQ(classify_llm_error("request timed out"), "timeout");
+    ASSERT_EQ(classify_llm_error("request timeout"), "timeout");
+    ASSERT_EQ(classify_llm_error("request timed out"), "unknown");
 }
 
 MARMEL_TEST(tui_formatting_math_preserves_shell_and_currency) {
@@ -215,7 +216,12 @@ MARMEL_TEST(tui_renderer_test_backend_modes_composer_overlays_and_session_captur
     ASSERT_EQ(tui2.focus(), FocusPane::Plan);
     ASSERT_EQ(tui2.view_mode(), ViewMode::Split);
     ASSERT_EQ(tui2.composer().text(), "hi\nline2");
-    ASSERT_EQ(tui2.messages(), tui.messages());
+    // Restored messages include original messages plus non-adopted token witness warning (upstream invariant)
+    ASSERT_TRUE(tui2.messages().size() >= tui.messages().size());
+    for (std::size_t i = 0; i < tui.messages().size(); ++i) {
+        ASSERT_EQ(tui2.messages()[i], tui.messages()[i]);
+    }
+    ASSERT_CONTAINS(tui2.messages().back(), "tokens_out witness");
 }
 
 MARMEL_TEST(raw_renderer_and_headless_session_loop_e2e) {

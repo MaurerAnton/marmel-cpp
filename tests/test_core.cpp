@@ -133,7 +133,8 @@ MARMEL_TEST(regex_pcre2_rust_compat_and_captures) {
     ASSERT_EQ(caps->name("word")->text, "Foo");
     ASSERT_EQ(caps->get(2)->text, "123");
 
-    auto [replaced, count] = re.replace_all_counted("Foo-1 Bar-22", "${word}_$2_$$");
+    // Matches Rust regex crate interpolation: `${2}_` disambiguates `$2` before `_`
+    auto [replaced, count] = re.replace_all_counted("Foo-1 Bar-22", "${word}_${2}_$$");
     ASSERT_EQ(count, 2U);
     ASSERT_EQ(replaced, "Foo_1_$ Bar_22_$");
 
@@ -210,7 +211,8 @@ MARMEL_TEST(task_id_normalization_and_validation) {
 
     ASSERT_EQ(task_id::validate_task_id("").err->kind, task_id::TaskIdErrorKind::Empty);
     ASSERT_EQ(task_id::validate_task_id(std::string(65, 'a')).err->kind, task_id::TaskIdErrorKind::TooLong);
-    ASSERT_EQ(task_id::validate_task_id("../escape").err->kind, task_id::TaskIdErrorKind::PathSeparator);
+    ASSERT_EQ(task_id::validate_task_id("../escape").err->kind, task_id::TaskIdErrorKind::DotDotSegment);
+    ASSERT_EQ(task_id::validate_task_id("dir/escape").err->kind, task_id::TaskIdErrorKind::PathSeparator);
     ASSERT_EQ(task_id::validate_task_id("a..b").err->kind, task_id::TaskIdErrorKind::DotDotSegment);
     ASSERT_EQ(task_id::validate_task_id(".hidden").err->kind, task_id::TaskIdErrorKind::LeadingDot);
     ASSERT_EQ(task_id::validate_task_id("trail.").err->kind, task_id::TaskIdErrorKind::TrailingDot);
@@ -231,8 +233,8 @@ MARMEL_TEST(tool_names_aliases_and_canonical_spellings) {
 
 MARMEL_TEST(plan_parse_tasks_directives_and_check_off) {
     std::string plan = R"(# Execution Plan
-- [x] t-001: Audit repository structure (role: explorer) [no-validate]
-- [ ] t-002: Implement parser (role: coder) [validate]
+- [x] t-001: Audit repository structure (no-validate) (researcher)
+- [ ] t-002: Implement parser (validate) (coder)
 - [ ] t-003: Run full CI suite
 )";
     auto tasks = plan_parse::parse_tasks(plan);

@@ -251,10 +251,14 @@ std::string_view extract_inner_text(std::string_view block) {
 }
 
 std::optional<std::string> extract_attribute(std::string_view block, std::string_view attr) {
+    // Only inspect attributes on the opening tag (e.g. `<tool_call function="read_file">`),
+    // never inside nested `<function=...><parameter=...>` body elements.
+    std::size_t open_end = block.find('>');
+    std::string_view open_tag = (open_end == std::string_view::npos) ? block : block.substr(0, open_end);
     std::string needle = std::string(attr) + "=";
-    std::size_t idx = block.find(needle);
+    std::size_t idx = open_tag.find(needle);
     if (idx == std::string_view::npos) return std::nullopt;
-    std::string_view after = text_util::trim_start(block.substr(idx + needle.size()));
+    std::string_view after = text_util::trim_start(open_tag.substr(idx + needle.size()));
     if (after.empty()) return std::nullopt;
     if (after.front() == '"') {
         after.remove_prefix(1);

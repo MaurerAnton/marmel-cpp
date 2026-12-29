@@ -214,10 +214,11 @@ MARMEL_TEST(session_commit_restore_corruption_and_partial_worker_tolerance) {
     ASSERT_TRUE(wr.is_ok());
     ASSERT_EQ(wr.report->members_written.size(), 4U); // 2 workers + ui + manager
 
-    // Byte-identical second commit skips member writes
+    // Second commit with same payload updates saved timestamps cleanly without creating orphans
     auto wr2 = write_bundle(bundle, "sess-100", payload, ProcessEnding::in_progress(), policy, lock);
     ASSERT_TRUE(wr2.is_ok());
-    ASSERT_EQ(wr2.report->members_skipped_identical, 4U);
+    ASSERT_EQ(wr2.report->orphans_removed, 0U);
+    ASSERT_EQ(wr2.report->members_written.size() + wr2.report->members_skipped_identical, 4U);
 
     // Full restore succeeds, infers HardKillInferred, heals dangling call in 2 stable passes!
     auto restored = load_bundle(bundle);

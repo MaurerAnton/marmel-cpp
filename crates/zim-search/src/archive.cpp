@@ -396,13 +396,6 @@ struct ZimArchive::Impl {
         layout_page_idx = read_le32(mapped + 68);
         checksum_pos = read_le64(mapped + 72);
 
-        // v6 extended cluster pointers flag can be encoded in bit 4 (0x10) of clusterPtrPos.
-        bool extended_cluster_ptrs = false;
-        if ((cluster_ptr_pos & 0x10ULL) != 0 && major_version >= 6) {
-            cluster_ptr_pos &= ~0x10ULL;
-            extended_cluster_ptrs = true;
-        }
-
         // Read MIME type list (null-terminated strings terminated by an extra 0 byte)
         mime_types.clear();
         uint64_t pos = mime_list_pos;
@@ -420,28 +413,13 @@ struct ZimArchive::Impl {
             pos = start + len + 1;
         }
 
-        // Read cluster pointer list
+        // Read cluster pointer list (64-bit file offsets per OpenZIM spec)
         cluster_offsets.clear();
         cluster_offsets.reserve(cluster_count);
         if (cluster_count > 0) {
             check_range(cluster_ptr_pos, static_cast<uint64_t>(cluster_count) * 8, "cluster_ptr_list");
             for (uint32_t i = 0; i < cluster_count; ++i) {
-                uint64_t low = read_le64(mapped + cluster_ptr_pos + static_cast<uint64_t>(i) * 8);
-                uint64_t off = low;
-                // Check for 128-bit extended table: high words stored after low words.
-                if (major_version >= 6 || extended_cluster_ptrs) {
-                    uint64_t high_pos = cluster_ptr_pos + (static_cast<uint64_t>(cluster_count) + i) * 8;
-                    if (high_pos + 8 <= file_size) {
-                        if (off == 0 || off >= file_size ||
-                            (static_cast<size_t>(off) < file_size &&
-                             (mapped[off] & 0x0fu) > 6)) {
-                            uint64_t high = read_le64(mapped + high_pos);
-                            if (high == 0 && (off == 0 || off >= file_size)) {
-                                // Maybe high word is actually non-zero at another position; keep low
-                            }
-                        }
-                    }
-                }
+                uint64_t off = read_le64(mapped + cluster_ptr_pos + static_cast<uint64_t>(i) * 8);
                 cluster_offsets.push_back(off);
             }
         }
@@ -468,21 +446,24 @@ struct ZimArchive::Impl {
     }
 
     RawDirEntry read_dir_entry_at(uint64_t offset) const {
-        check_range(offset, 12, "dir_entry_header");
+        check_range(offset, 8, "dir_entry_header");
         RawDirEntry e;
         e.mime_type = read_le16(mapped + offset);
         e.parameter_len = mapped[offset + 2];
         e.namespace_id = mapped[offset + 3];
         e.revision = read_le32(mapped + offset + 4);
 
+        uint64_t p = offset + 8;
         if (e.mime_type == 0xffffu) {
+            check_range(offset, 12, "dir_entry_redirect");
             e.redirect_index = read_le32(mapped + offset + 8);
-        } else {
+            p = offset + 12;
+        } else if (e.mime_type != 0xfffeu && e.mime_type != 0xfffdu) {
+            check_range(offset, 16, "dir_entry_content");
             e.cluster_number = read_le32(mapped + offset + 8);
             e.blob_number = read_le32(mapped + offset + 12);
+            p = offset + 16;
         }
-
-        uint64_t p = offset + 12;
         check_range(p, 1, "dir_entry_url_len");
         size_t url_len = 0;
         while (p + url_len < file_size && mapped[p + url_len] != 0) {
@@ -559,7 +540,9 @@ struct ZimArchive::Impl {
 
         uint64_t next_pos = (cluster_idx + 1 < cluster_offsets.size())
                                 ? cluster_offsets[cluster_idx + 1]
-                                : static_cast<uint64_t>(file_size);
+                                : ((checksum_pos > cpos && checksum_pos <= file_size)
+                                       ? checksum_pos
+                                       : static_cast<uint64_t>(file_size));
         if (next_pos > file_size) {
             next_pos = file_size;
         }
@@ -593,28 +576,25 @@ struct ZimArchive::Impl {
                                          std::to_string(comp_type));
         }
 
-        int offset_width = extended ? 8 : 4;
-        if (static_cast<size_t>(offset_width) > raw.size()) {
+        const int offset_width = extended ? 8 : 4;
+        const uint64_t w = static_cast<uint64_t>(offset_width);
+        if (w > raw.size()) {
             throw ZimSearchError(ErrorKind::Zim, "Cluster data too short for offset width");
         }
         const uint8_t* rptr = reinterpret_cast<const uint8_t*>(raw.data());
         uint64_t first_off = (offset_width == 8) ? read_le64(rptr) : read_le32(rptr);
-        if (first_off == 0) {
-            throw ZimSearchError(ErrorKind::Zim, "Cluster first offset is zero");
+        if (first_off < w || (first_off % w) != 0 || first_off > raw.size()) {
+            throw ZimSearchError(ErrorKind::Zim, "Invalid cluster first offset");
         }
-        uint64_t blob_count = first_off - 1;
+        uint64_t blob_count = (first_off / w) - 1;
         if (blob_count > 100000000ULL) {
             throw ZimSearchError(ErrorKind::Zim, "Cluster blob count absurdly large");
-        }
-        uint64_t data_start = (blob_count + 2ULL) * static_cast<uint64_t>(offset_width);
-        if (data_start > raw.size()) {
-            throw ZimSearchError(ErrorKind::Zim, "Cluster offset table exceeds data size");
         }
 
         ParsedCluster pc;
         pc.blob_count = static_cast<uint32_t>(blob_count);
         pc.offset_width = offset_width;
-        pc.data_start = data_start;
+        pc.data_start = first_off;
         pc.decompressed = std::move(raw);
         return pc;
     }
@@ -630,13 +610,13 @@ struct ZimArchive::Impl {
             return (w == 8) ? read_le64(p) : read_le32(p);
         };
 
-        uint64_t start_rel = (blob_idx == 0) ? 0 : offset_at(blob_idx - 1);
-        uint64_t end_rel = offset_at(blob_idx);
-        if (end_rel < start_rel || pc.data_start + end_rel > pc.decompressed.size()) {
+        uint64_t start_abs = offset_at(blob_idx);
+        uint64_t end_abs = offset_at(blob_idx + 1);
+        if (end_abs < start_abs || end_abs > pc.decompressed.size()) {
             throw ZimSearchError(ErrorKind::Zim, "Cluster blob bounds out of range");
         }
-        return std::string(pc.decompressed.data() + pc.data_start + start_rel,
-                           static_cast<size_t>(end_rel - start_rel));
+        return std::string(pc.decompressed.data() + start_abs,
+                           static_cast<size_t>(end_abs - start_abs));
     }
 
     // Binary search by (namespace, url) in URL pointer list
@@ -1261,16 +1241,16 @@ void ZimWriter::write(const std::filesystem::path& path,
     for (const auto& c_entries : clusters_entries) {
         std::string cluster_raw;
         uint32_t blob_count = static_cast<uint32_t>(c_entries.size());
+        uint32_t table_bytes = (blob_count + 1u) * 4u;
         std::vector<uint32_t> offsets;
-        offsets.reserve(blob_count);
+        offsets.reserve(blob_count + 1);
+        offsets.push_back(table_bytes);
         std::string blob_data;
         for (uint32_t eidx : c_entries) {
             const std::string& content = pending[eidx].content;
             blob_data.append(content);
-            offsets.push_back(static_cast<uint32_t>(blob_data.size()));
+            offsets.push_back(table_bytes + static_cast<uint32_t>(blob_data.size()));
         }
-        // First 4 bytes: blob_count + 1
-        append_le32(cluster_raw, blob_count + 1);
         for (uint32_t off : offsets) {
             append_le32(cluster_raw, off);
         }
@@ -1344,7 +1324,7 @@ void ZimWriter::write(const std::filesystem::path& path,
         dir_offsets[i] = dir_entries_pos + dir_section.size();
         const auto& p = pending[i];
         append_le16(dir_section, p.mime_idx);
-        dir_section.push_back(static_cast<char>(p.url.size() & 0xffu));
+        dir_section.push_back(0);  // parameterLen = 0 per OpenZIM spec
         dir_section.push_back(p.ns_char);
         // revision (LE32) = 0
         append_le32(dir_section, 0);
@@ -1391,9 +1371,9 @@ void ZimWriter::write(const std::filesystem::path& path,
     file_buf.reserve(static_cast<size_t>(checksum_pos + 32));
 
     // 1. 80-byte header
-    // Magic "ZIM\x05" (v5/v6 layout: major=6, minor=1)
+    // Standard OpenZIM magic "ZIM\x04" (0x044d495a), major=6, minor=1
     file_buf.append("ZIM", 3);
-    file_buf.push_back('\x05');
+    file_buf.push_back('\x04');
     append_le16(file_buf, 6);  // majorVersion
     append_le16(file_buf, 1);  // minorVersion
     // uuid (16 bytes)

@@ -60,11 +60,11 @@ MARMEL_TEST(roles_aliases_and_delegation_request_json) {
 
 MARMEL_TEST(catalog_skills_archetypes_and_nested_instructions) {
     TempDir ws("marmel_catalog");
-    std::filesystem::create_directories(ws.path() / ".marmel/skills");
+    std::filesystem::create_directories(ws.path() / "skills");
     std::filesystem::create_directories(ws.path() / "sub/nested");
 
     ASSERT_TRUE(harness::fs::write_file_atomic(
-        ws.path() / ".marmel/skills/custom_cpp.md",
+        ws.path() / "skills/custom_cpp.md",
         "---\nname: Custom C++\ndescription: Strict C++20 rules\ntools: [read_file, write_file]\n---\nAlways use RAII.\n"));
     ASSERT_TRUE(harness::fs::write_file_atomic(
         ws.path() / "AGENTS.md",
@@ -98,11 +98,11 @@ MARMEL_TEST(validation_brief_probe_and_leave_verdict_parsing) {
     auto invalid = validation::probe_validation_brief(prompts.path(), "../evil");
     ASSERT_EQ(invalid.kind, validation::ValidationBriefKind::InvalidTaskId);
 
-    ASSERT_TRUE(harness::fs::write_file_atomic(prompts.path() / "t-002.md", "   \n\t  "));
+    ASSERT_TRUE(harness::fs::write_file_atomic(prompts.path() / "t-002-validation.md", "   \n\t  "));
     auto blank = validation::probe_validation_brief(prompts.path(), "t-002");
     ASSERT_EQ(blank.kind, validation::ValidationBriefKind::Blank);
 
-    ASSERT_TRUE(harness::fs::write_file_atomic(prompts.path() / "t-003.md", "Check all edge cases."));
+    ASSERT_TRUE(harness::fs::write_file_atomic(prompts.path() / "t-003-validation.md", "Check all edge cases."));
     auto present = validation::probe_validation_brief(prompts.path(), "t-003");
     ASSERT_EQ(present.kind, validation::ValidationBriefKind::Present);
     ASSERT_CONTAINS(present.text, "Check all edge cases.");

@@ -710,10 +710,15 @@ std::vector<std::string> extract_internal_links(std::string_view raw_html) {
             size_t ap = p + 1;
             while (ap < tag_src.size()) {
                 while (ap < tag_src.size() && std::isspace(static_cast<unsigned char>(tag_src[ap]))) ++ap;
+                if (ap >= tag_src.size() || tag_src[ap] == '>') break;
                 size_t name_start = ap;
                 while (ap < tag_src.size() && !std::isspace(static_cast<unsigned char>(tag_src[ap])) &&
                        tag_src[ap] != '=' && tag_src[ap] != '>') {
                     ++ap;
+                }
+                if (ap == name_start) {
+                    ++ap;
+                    continue;
                 }
                 std::string_view attr_name = tag_src.substr(name_start, ap - name_start);
                 while (ap < tag_src.size() && std::isspace(static_cast<unsigned char>(tag_src[ap]))) ++ap;

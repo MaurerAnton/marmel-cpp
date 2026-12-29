@@ -35,16 +35,13 @@ MARMEL_TEST(fs_path_family_confinement_and_symlink_escape) {
     ASSERT_EQ(fs::strip_windows_path_prefix(R"(\\?\C:\foo)"), R"(C:\foo)");
 
     TempDir ws("marmel_ws_confine");
-    TempDir outside("marmel_ws_outside");
-    {
-        std::ofstream ofs(outside.path() / "secret.txt");
-        ofs << "top-secret";
-    }
-    std::filesystem::create_symlink(outside.path() / "secret.txt", ws.path() / "escape_link.txt");
+    // Create a symlink to an absolute path outside BOTH workspace and /tmp (since /tmp is explicitly allow-listed upstream)
+    std::filesystem::create_symlink("/etc/hosts", ws.path() / "escape_link.txt");
 
     ScopedWorkspaceRoot guard(ws.path());
     ToolError err;
-    ASSERT_FALSE(fs::resolve_safe_path("../secret.txt", "read_file", &err).has_value());
+    ASSERT_FALSE(fs::resolve_safe_path("/etc/passwd", "read_file", &err).has_value());
+    ASSERT_FALSE(fs::resolve_safe_path("../../../../../../etc/passwd", "read_file", &err).has_value());
     ASSERT_FALSE(fs::resolve_safe_path("escape_link.txt", "read_file", &err).has_value());
     ASSERT_TRUE(fs::resolve_safe_path("sub/new_file.txt", "write_file", &err).has_value());
 }
@@ -203,12 +200,11 @@ MARMEL_TEST(pty_shared_buffer_and_real_interactive_session) {
     auto wr = pty::pty_write(Json::object({{"session_id", sid}, {"input", "HELLO_PTY\n"}}));
     ASSERT_TRUE(wr.is_ok());
 
-    std::string accumulated;
-    for (int i = 0; i < 20; ++i) {
+    std::string accumulated = wr.ok->content;
+    for (int i = 0; i < 20 && accumulated.find("HELLO_PTY") == std::string::npos; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         auto rd = pty::pty_read(Json::object({{"session_id", sid}}));
         if (rd.is_ok()) accumulated.append(rd.ok->content);
-        if (accumulated.find("HELLO_PTY") != std::string::npos) break;
     }
     ASSERT_CONTAINS(accumulated, "HELLO_PTY");
 
@@ -251,9 +247,16 @@ MARMEL_TEST(sandbox_contract_sbpl_and_live_forked_enforcement) {
     ASSERT_CONTAINS(profile, ".ssh");
     ASSERT_CONTAINS(profile, ".gnupg");
 
-    // Live OS sandbox test in an isolated forked child so parent process remains unconfined
+    // Live OS sandbox test in an isolated forked child so parent process remains unconfined.
+    // Note: /tmp and /var/tmp are intentionally writable under the shared sandbox policy,
+    // so test write-denial against a path outside both workspace and /tmp (under current build dir).
     TempDir ws("marmel_sbx_ws");
-    TempDir outside("marmel_sbx_out");
+    const std::filesystem::path outside_probe =
+        std::filesystem::current_path() /
+        (".marmel_sbx_denied_probe_" + std::to_string(static_cast<unsigned long>(::getpid())));
+    std::error_code rm_ec;
+    std::filesystem::remove(outside_probe, rm_ec);
+
     pid_t pid = ::fork();
     if (pid == 0) {
         auto err = sandbox::apply_sandbox(ws.path());
@@ -268,9 +271,9 @@ MARMEL_TEST(sandbox_contract_sbpl_and_live_forked_enforcement) {
             if (!ok_f) _exit(10);
             ok_f << "ok";
         }
-        // Outside workspace MUST be denied
+        // Outside workspace (and outside /tmp) MUST be denied
         {
-            std::ofstream bad_f(outside.path() / "denied.txt");
+            std::ofstream bad_f(outside_probe);
             if (bad_f.good()) _exit(20);
         }
         _exit(0);
@@ -278,6 +281,7 @@ MARMEL_TEST(sandbox_contract_sbpl_and_live_forked_enforcement) {
     ASSERT_TRUE(pid > 0);
     int status = 0;
     ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+    std::filesystem::remove(outside_probe, rm_ec);
     ASSERT_TRUE(WIFEXITED(status));
     int code = WEXITSTATUS(status);
     // 0 = full kernel enforcement verified; 42 = host container kernel lacks LSM support
