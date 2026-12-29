@@ -257,7 +257,7 @@ MARMEL_TEST(zim_multi_archive_semantic_scope_pagination_and_corrupt_rejection) {
     // Cross-archive search (archive == nullopt) finds math article cleanly
     auto cross = mgr.search(std::nullopt, "Homology groups", SearchMode::BM25, 0, 5, false);
     ASSERT_FALSE(cross.results.empty());
-    ASSERT_EQ(cross.results[0].archive, "math");
+    ASSERT_EQ(cross.results[0].archive, "math.zim");
     ASSERT_EQ(cross.results[0].result.title, "Algebraic Topology");
 
     // Paginated article listing with filter

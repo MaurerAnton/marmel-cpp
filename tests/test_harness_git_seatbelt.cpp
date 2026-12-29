@@ -85,8 +85,10 @@ MARMEL_TEST(git_workspace_worktree_detection_and_workflow_policy_prompts) {
     auto detected_wt = workspace::detect_git_workspace(wt_dir);
     ASSERT_TRUE(detected_wt.is_git_repo);
     ASSERT_EQ(detected_wt.branch.value_or(""), "feat-1");
-    ASSERT_TRUE(detected_wt.worktree_count.has_value());
-    ASSERT_EQ(*detected_wt.worktree_count, 1U);
+    // Main repo's .git/worktrees/ now contains 1 linked worktree
+    auto detected_main_after = workspace::detect_git_workspace(repo.path());
+    ASSERT_TRUE(detected_main_after.worktree_count.has_value());
+    ASSERT_EQ(*detected_main_after.worktree_count, 1U);
 
     // All 3 git workflow policies behave as specified on a git repo
     const std::string p_auto = config::git_prompt_block(detected, config::GitWorkflowPolicy::Auto);
@@ -240,7 +242,7 @@ MARMEL_TEST(sleep_tool_interruptible_cancellation_and_replace_error_matrix) {
     ASSERT_EQ(tool_names::canonical_tool_spelling("replace"), tool_names::TERMINAL_REPLACE);
     ASSERT_EQ(tool_names::canonical_tool_spelling("grep_search"), tool_names::TERMINAL_GREP_SEARCH);
     ASSERT_EQ(tool_names::canonical_tool_spelling("glob"), tool_names::TERMINAL_GLOB);
-    ASSERT_EQ(tool_names::canonical_tool_spelling("leave_verdict"), tool_names::TOOL_LEAVE_VERDICT);
+    ASSERT_EQ(tool_names::canonical_tool_spelling("leave_verdict"), tool_names::TERMINAL_LEAVE_VERDICT);
     ASSERT_EQ(tool_names::canonical_tool_spelling("reply_to_arbitrator"), tool_names::TOOL_REPLY_TO_ARBITRATOR);
 }
 

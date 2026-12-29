@@ -1595,13 +1595,19 @@ RunSessionResult run_session_with_bounds_report(
                             tc, del_agent, del_task, fkey, immediate_promise.get_future()});
                     } else {
                         harness::ToolInvocation inv{name, args_val};
-                        auto fut = std::async(std::launch::async, [inv = std::move(inv)]() {
-                            orchestrator::pool::CallContext mctx;
-                            mctx.call_class = orchestrator::pool::CallClass::Manager;
-                            orchestrator::pool::ScopedCallContext sc(std::move(mctx));
-                            auto tok = orchestrator::global_cancellation_token();
-                            return harness::dispatch_manager(inv, &tok);
-                        });
+                        const auto ws_root = harness::get_workspace_root();
+                        const auto mcp_gate = harness::current_mcp_gate();
+                        auto fut = std::async(
+                            std::launch::async,
+                            [inv = std::move(inv), ws_root, mcp_gate]() {
+                                harness::ScopedWorkspaceRoot ws_scope(ws_root);
+                                harness::ScopedMcpGate mcp_scope(mcp_gate);
+                                orchestrator::pool::CallContext mctx;
+                                mctx.call_class = orchestrator::pool::CallClass::Manager;
+                                orchestrator::pool::ScopedCallContext sc(std::move(mctx));
+                                auto tok = orchestrator::global_cancellation_token();
+                                return harness::dispatch_manager(inv, &tok);
+                            });
                         pending_calls.push_back(
                             PendingCall{tc, del_agent, del_task, fkey, std::move(fut)});
                     }
@@ -1777,13 +1783,19 @@ RunSessionResult run_session_with_bounds_report(
 
                     harness::ToolInvocation inv{name, args_val};
                     maybe_commit(CommitTrigger::PreDispatch);
-                    auto fut = std::async(std::launch::async, [inv = std::move(inv)]() {
-                        orchestrator::pool::CallContext mctx;
-                        mctx.call_class = orchestrator::pool::CallClass::Manager;
-                        orchestrator::pool::ScopedCallContext sc(std::move(mctx));
-                        auto tok = orchestrator::global_cancellation_token();
-                        return harness::dispatch_manager(inv, &tok);
-                    });
+                    const auto ws_root = harness::get_workspace_root();
+                    const auto mcp_gate = harness::current_mcp_gate();
+                    auto fut = std::async(
+                        std::launch::async,
+                        [inv = std::move(inv), ws_root, mcp_gate]() {
+                            harness::ScopedWorkspaceRoot ws_scope(ws_root);
+                            harness::ScopedMcpGate mcp_scope(mcp_gate);
+                            orchestrator::pool::CallContext mctx;
+                            mctx.call_class = orchestrator::pool::CallClass::Manager;
+                            orchestrator::pool::ScopedCallContext sc(std::move(mctx));
+                            auto tok = orchestrator::global_cancellation_token();
+                            return harness::dispatch_manager(inv, &tok);
+                        });
 
                     harness::DispatchOutcome res;
                     for (;;) {

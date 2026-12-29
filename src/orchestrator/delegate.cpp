@@ -375,10 +375,16 @@ std::vector<DelegationResult> OrchestratorManager::delegate_parallel(
     const std::optional<manager::Plan>& plan_override) {
     std::vector<std::future<DelegationResult>> futures;
     futures.reserve(requests.size());
+    const auto ws_root = harness::get_workspace_root();
+    const auto mcp_gate = harness::current_mcp_gate();
     for (const auto& req : requests) {
-        futures.push_back(std::async(std::launch::async, [this, req, depth, cancel, plan_override]() {
-            return this->delegate(req, depth, cancel, plan_override);
-        }));
+        futures.push_back(std::async(
+            std::launch::async,
+            [this, req, depth, cancel, plan_override, ws_root, mcp_gate]() {
+                harness::ScopedWorkspaceRoot ws_scope(ws_root);
+                harness::ScopedMcpGate mcp_scope(mcp_gate);
+                return this->delegate(req, depth, cancel, plan_override);
+            }));
     }
     std::vector<DelegationResult> results;
     results.reserve(futures.size());

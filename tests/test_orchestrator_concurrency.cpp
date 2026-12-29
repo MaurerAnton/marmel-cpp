@@ -299,6 +299,8 @@ MARMEL_TEST(steer_bridge_sleep_budget_drain_safety_and_decision_parsing) {
     ui::bridge::SteerArbChannel ch;
     ui::bridge::SteerArbEvent ev_fin;
     ev_fin.kind = ui::bridge::SteerArbEventKind::Finished;
+    ev_fin.decision = steer::SteerDecision{};
+    ev_fin.decision->decision = "ForwardToWorker";
     ev_fin.trace = std::nullopt;
     ev_fin.forwarded = {{"coder-t-1", "notice-7"}};
     ev_fin.abort_turn = false;
