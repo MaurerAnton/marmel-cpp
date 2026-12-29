@@ -277,9 +277,12 @@ MARMEL_TEST(build_request_does_not_mutate_recovery_only_chat_client_turn_does) {
     // Direct build_request MUST NOT mutate sampling parameters even when cfg.recovery is true
     const auto msgs = std::vector<types::Message>{types::Message::user("hi")};
     types::ChatRequest direct = build_request(msgs, scfg, std::vector<types::ToolDef>{});
-    ASSERT_TRUE(std::fabs(direct.temperature - 0.85f) < 1e-5f);
-    ASSERT_TRUE(std::fabs(direct.frequency_penalty - 0.0f) < 1e-5f);
-    ASSERT_TRUE(std::fabs(direct.presence_penalty - 0.0f) < 1e-5f);
+    ASSERT_TRUE(direct.temperature.has_value());
+    ASSERT_TRUE(direct.frequency_penalty.has_value());
+    ASSERT_TRUE(direct.presence_penalty.has_value());
+    ASSERT_TRUE(std::fabs(*direct.temperature - 0.85f) < 1e-5f);
+    ASSERT_TRUE(std::fabs(*direct.frequency_penalty - 0.0f) < 1e-5f);
+    ASSERT_TRUE(std::fabs(*direct.presence_penalty - 0.0f) < 1e-5f);
 
     // chat_client_turn applies recovery on turn 1, then clears recovery on subsequent nudge
     std::vector<Json> seen_requests;
